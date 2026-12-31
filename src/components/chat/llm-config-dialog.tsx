@@ -19,6 +19,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import type { LLMConfig } from "@/types/llm-config";
+import { apiFetch } from "@/lib/api-client";
 
 type Props = {
   initialConfig?: LLMConfig | null;
@@ -75,7 +76,7 @@ export function LlmConfigDialog({ initialConfig, isOpen, onClose, onSave }: Prop
     setTestSuccess(false);
 
     try {
-      const response = await fetch("/api/llm/test", {
+      const response = await apiFetch("/api/llm/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ llmConfig }),

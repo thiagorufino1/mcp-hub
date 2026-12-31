@@ -1,8 +1,13 @@
 import type { McpOAuthConfig } from "@/types/mcp";
 
+import { createOAuthFetch } from "./mcp-oauth-network.ts";
+import { isSafeAuthorizationUrl } from "./oauth-url.ts";
+
 export type McpOAuthDiscovery = {
   authorizationEndpoint: string;
   authorizationServerUrl: string;
+  /** URL typed by the user: the reference for every OAuth destination. */
+  mcpUrl: string;
   registrationEndpoint?: string;
   resourceUrl: string;
   scopesSupported?: string[];
@@ -86,8 +91,11 @@ function extractResourceMetadataUrl(headerValue: string | null) {
   return match?.[1] ? match[1].trim() : null;
 }
 
-async function fetchJson<T>(candidate: string | URL) {
-  const response = await fetch(candidate, {
+type OAuthFetch = ReturnType<typeof createOAuthFetch>;
+
+async function fetchJson<T>(oauthFetch: OAuthFetch, candidate: string) {
+  const response = await oauthFetch(candidate, {
+    followRedirects: true,
     headers: { Accept: "application/json" },
   });
 
@@ -98,7 +106,7 @@ async function fetchJson<T>(candidate: string | URL) {
   return (await response.json()) as T;
 }
 
-async function discoverProtectedResourceMetadata(resourceUrl: string) {
+async function discoverProtectedResourceMetadata(oauthFetch: OAuthFetch, resourceUrl: string) {
   const parsedResourceUrl = new URL(resourceUrl);
   const resourcePath = normalizePathname(parsedResourceUrl.pathname);
   const resourceMetadataCandidates = [
@@ -108,9 +116,9 @@ async function discoverProtectedResourceMetadata(resourceUrl: string) {
       : []),
   ];
 
-  const probeResponse = await fetch(parsedResourceUrl.toString(), {
+  const probeResponse = await oauthFetch(parsedResourceUrl, {
+    followRedirects: true,
     headers: { Accept: "application/json" },
-    method: "GET",
   }).catch(() => null);
 
   const hintedResourceMetadataUrl = extractResourceMetadataUrl(
@@ -123,7 +131,7 @@ async function discoverProtectedResourceMetadata(resourceUrl: string) {
   ];
 
   for (const candidate of discoveryCandidates) {
-    const resourceMetadata = await fetchJson<OAuthWellKnownResponse>(candidate);
+    const resourceMetadata = await fetchJson<OAuthWellKnownResponse>(oauthFetch, candidate);
     if (resourceMetadata) {
       return {
         resourceMetadata,
@@ -137,7 +145,7 @@ async function discoverProtectedResourceMetadata(resourceUrl: string) {
   );
 }
 
-async function discoverAuthorizationServerMetadata(authorizationServerUrl: string) {
+async function discoverAuthorizationServerMetadata(oauthFetch: OAuthFetch, authorizationServerUrl: string) {
   const parsedAuthorizationServerUrl = new URL(authorizationServerUrl);
   const authPath = normalizePathname(parsedAuthorizationServerUrl.pathname);
   const candidates = [
@@ -154,7 +162,7 @@ async function discoverAuthorizationServerMetadata(authorizationServerUrl: strin
   ];
 
   for (const candidate of candidates) {
-    const metadata = await fetchJson<AuthorizationServerMetadata>(candidate);
+    const metadata = await fetchJson<AuthorizationServerMetadata>(oauthFetch, candidate);
     if (metadata) {
       return {
         authorizationServerMetadata: metadata,
@@ -169,7 +177,8 @@ async function discoverAuthorizationServerMetadata(authorizationServerUrl: strin
 }
 
 export async function discoverMcpOAuth(resourceUrl: string): Promise<McpOAuthDiscovery> {
-  const { resourceMetadata } = await discoverProtectedResourceMetadata(resourceUrl);
+  const oauthFetch = createOAuthFetch(resourceUrl);
+  const { resourceMetadata } = await discoverProtectedResourceMetadata(oauthFetch, resourceUrl);
   const authorizationServers =
     readFirstArray(resourceMetadata.authorization_servers) ??
     readFirstArray(resourceMetadata.authorizationServers);
@@ -179,6 +188,7 @@ export async function discoverMcpOAuth(resourceUrl: string): Promise<McpOAuthDis
   }
 
   const { authorizationServerMetadata } = await discoverAuthorizationServerMetadata(
+    oauthFetch,
     authorizationServers[0] as string,
   );
   const authorizationEndpoint =
@@ -198,8 +208,13 @@ export async function discoverMcpOAuth(resourceUrl: string): Promise<McpOAuthDis
     throw new Error("OAuth discovery failed. Authorization or token endpoint missing.");
   }
 
+  if (!isSafeAuthorizationUrl(authorizationEndpoint)) {
+    throw new Error("Blocked OAuth authorization endpoint: only HTTPS or loopback HTTP is allowed.");
+  }
+
   return {
     authorizationEndpoint,
+    mcpUrl: resourceUrl,
     authorizationServerUrl: authorizationServers[0] as string,
     registrationEndpoint,
     resourceUrl: normalizeString(resourceMetadata.resource) ?? resourceUrl,
@@ -268,7 +283,7 @@ export async function registerMcpOAuthClient(
     return null;
   }
 
-  const response = await fetch(discovery.registrationEndpoint, {
+  const response = await createOAuthFetch(discovery.mcpUrl)(discovery.registrationEndpoint, {
     body: JSON.stringify({
       client_name: args.clientName,
       client_uri: args.clientUri,
@@ -308,6 +323,7 @@ export async function registerMcpOAuthClient(
 export async function exchangeMcpOAuthCode(
   tokenEndpoint: string,
   args: {
+    mcpUrl: string;
     clientId: string;
     code: string;
     codeVerifier: string;
@@ -323,7 +339,7 @@ export async function exchangeMcpOAuthCode(
     redirect_uri: args.redirectUri,
   });
 
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
     Accept: "application/json",
   };
@@ -332,8 +348,8 @@ export async function exchangeMcpOAuthCode(
     headers.Authorization = `Basic ${Buffer.from(`${args.clientId}:${args.clientSecret}`).toString("base64")}`;
   }
 
-  const response = await fetch(tokenEndpoint, {
-    body,
+  const response = await createOAuthFetch(args.mcpUrl)(tokenEndpoint, {
+    body: body.toString(),
     headers,
     method: "POST",
   });
@@ -371,6 +387,7 @@ export async function exchangeMcpOAuthCode(
 
 export async function refreshMcpOAuthToken(
   oauth: McpOAuthConfig,
+  mcpUrl: string,
 ): Promise<McpOAuthConfig | null> {
   if (!oauth.refreshToken || !oauth.tokenEndpoint || !oauth.clientId) {
     return null;
@@ -382,7 +399,7 @@ export async function refreshMcpOAuthToken(
     refresh_token: oauth.refreshToken,
   });
 
-  const headers: HeadersInit = {
+  const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
     Accept: "application/json",
   };
@@ -391,8 +408,8 @@ export async function refreshMcpOAuthToken(
     headers.Authorization = `Basic ${Buffer.from(`${oauth.clientId}:${oauth.clientSecret}`).toString("base64")}`;
   }
 
-  const response = await fetch(oauth.tokenEndpoint, {
-    body,
+  const response = await createOAuthFetch(mcpUrl)(oauth.tokenEndpoint, {
+    body: body.toString(),
     headers,
     method: "POST",
   });

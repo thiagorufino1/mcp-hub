@@ -1,9 +1,13 @@
+import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
 import { generateText } from "ai";
 
 import { getModel } from "@/lib/ai-provider";
 import type { LLMConfig } from "@/types/llm-config";
 
 export async function POST(request: Request) {
+  const rejected = rejectUnsafeApiRequest(request);
+  if (rejected) return rejected;
+
   let body: unknown;
   try {
     body = await request.json();

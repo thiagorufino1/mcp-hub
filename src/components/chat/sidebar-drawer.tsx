@@ -20,6 +20,8 @@ type Props = {
   onDeletePrompt: (id: string) => void;
   onSelectPrompt: (id: string | null) => void;
   onAddServer: () => void;
+  onImportServers: (servers: McpServerConfig[]) => void;
+  onInsertText: (text: string) => void;
   onEditServer: (serverId: string) => void;
   onRemoveServer: (serverId: string) => void;
   onRetestServer: (serverId: string) => void;
@@ -43,6 +45,8 @@ export function SidebarDrawer({
   onDeletePrompt,
   onSelectPrompt,
   onAddServer,
+  onImportServers,
+  onInsertText,
   onEditServer,
   onRemoveServer,
   onRetestServer,
@@ -118,6 +122,8 @@ export function SidebarDrawer({
             onDeletePrompt={onDeletePrompt}
             onSelectPrompt={onSelectPrompt}
             onAddServer={onAddServer}
+            onImportServers={onImportServers}
+            onInsertText={onInsertText}
             onEditServer={onEditServer}
             onRemoveServer={onRemoveServer}
             onRetestServer={onRetestServer}

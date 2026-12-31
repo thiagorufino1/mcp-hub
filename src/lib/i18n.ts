@@ -71,6 +71,24 @@ export type TranslationKey =
   | "sidebar.tokensUnavailable"
   | "sidebar.mcpTitle"
   | "sidebar.addMcp"
+  | "extras.prompts"
+  | "extras.resources"
+  | "extras.arguments"
+  | "extras.insert"
+  | "log.button"
+  | "log.description"
+  | "log.refresh"
+  | "log.clear"
+  | "log.routine"
+  | "log.empty"
+  | "import.button"
+  | "import.description"
+  | "import.file"
+  | "import.confirm"
+  | "import.close"
+  | "import.done"
+  | "import.skipped"
+  | "import.unexpanded"
   | "sidebar.emptyServers"
   | "chat.welcome"
   | "chat.sessionLogTitle"
@@ -257,6 +275,24 @@ export const translations: Record<AppLocale, TranslationTable> = {
     "sidebar.tokensUnavailable": "Tokens indisponíveis para este provider/modelo.",
     "sidebar.mcpTitle": "MCP Server",
     "sidebar.addMcp": "Adicionar MCP",
+    "extras.prompts": "Prompts",
+    "extras.resources": "Recursos",
+    "extras.arguments": "Preencha os argumentos.",
+    "extras.insert": "Colocar na mensagem",
+    "log.button": "Log MCP",
+    "log.description": "Mensagens trocadas com o servidor, só na memória. Campos com senha ou token são mascarados, mas o conteúdo das respostas pode ter dados sensíveis.",
+    "log.refresh": "Atualizar",
+    "log.clear": "Limpar",
+    "log.routine": "Mostrar verificações automáticas",
+    "log.empty": "Nenhuma mensagem ainda.",
+    "import.button": "Importar mcp.json",
+    "import.description": "Escolha o arquivo ou cole o conteúdo. Os servidores entram desativados: ative um por um depois de revisar o comando ou a URL.",
+    "import.file": "Arquivo mcp.json",
+    "import.confirm": "Importar",
+    "import.close": "Fechar",
+    "import.done": "Importados (desativados):",
+    "import.skipped": "Ignorados por serem inválidos:",
+    "import.unexpanded": "Contêm variáveis ${...} que o app não substitui. Edite antes de ativar:",
     "sidebar.emptyServers": "Adicione um MCP via STDIO, SSE ou Streamable HTTP.",
     "chat.welcome": "Olá! Em que posso ajudá-lo hoje? :)",
     "chat.sessionLogTitle": "Portal MCP Dev - Log de Sessão",
@@ -440,6 +476,24 @@ export const translations: Record<AppLocale, TranslationTable> = {
     "sidebar.tokensUnavailable": "Token usage unavailable for this provider/model.",
     "sidebar.mcpTitle": "MCP Server",
     "sidebar.addMcp": "Add MCP",
+    "extras.prompts": "Prompts",
+    "extras.resources": "Resources",
+    "extras.arguments": "Fill in the arguments.",
+    "extras.insert": "Insert into message",
+    "log.button": "MCP log",
+    "log.description": "Messages exchanged with the server, kept in memory only. Password and token fields are masked, but response content may still hold sensitive data.",
+    "log.refresh": "Refresh",
+    "log.clear": "Clear",
+    "log.routine": "Show automatic checks",
+    "log.empty": "No messages yet.",
+    "import.button": "Import mcp.json",
+    "import.description": "Choose the file or paste its content. Servers are added disabled: enable each one after reviewing its command or URL.",
+    "import.file": "mcp.json file",
+    "import.confirm": "Import",
+    "import.close": "Close",
+    "import.done": "Imported (disabled):",
+    "import.skipped": "Skipped as invalid:",
+    "import.unexpanded": "Contain ${...} variables the app does not expand. Edit them before enabling:",
     "sidebar.emptyServers": "Add an MCP via STDIO, SSE or Streamable HTTP.",
     "chat.welcome": "Hello! How can I help you today? :)",
     "chat.sessionLogTitle": "Portal MCP Dev - Session Log",

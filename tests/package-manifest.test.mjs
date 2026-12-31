@@ -23,6 +23,11 @@ test("package manifest exposes verification scripts", () => {
   assert.equal(typeof packageJson.scripts?.["pack:check"], "string");
 });
 
+test("dev and start servers bind to loopback only", () => {
+  assert.match(packageJson.scripts.dev, /--hostname 127\.0\.0\.1\b/);
+  assert.match(packageJson.scripts.start, /--hostname 127\.0\.0\.1\b/);
+});
+
 test("@lobehub/icons is declared as a dependency", () => {
   assert.ok(
     packageJson.dependencies?.["@lobehub/icons"],

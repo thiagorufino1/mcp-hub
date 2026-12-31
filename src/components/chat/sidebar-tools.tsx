@@ -1,6 +1,9 @@
 import { useState } from "react";
 
 import { LlmConfigSection } from "@/components/chat/llm-config-section";
+import { McpExtras } from "@/components/chat/mcp-extras";
+import { McpImportDialog } from "@/components/chat/mcp-import-dialog";
+import { McpLogDialog } from "@/components/chat/mcp-log-dialog";
 import { SystemPromptSection } from "@/components/chat/system-prompt-section";
 import type { SystemPrompt } from "@/components/chat/system-prompt-section";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
@@ -36,6 +39,8 @@ type SidebarToolsContentProps = {
   onDeletePrompt: (id: string) => void;
   onSelectPrompt: (id: string | null) => void;
   onAddServer: () => void;
+  onImportServers: (servers: McpServerConfig[]) => void;
+  onInsertText: (text: string) => void;
   onEditServer: (serverId: string) => void;
   onRemoveServer: (serverId: string) => void;
   onRetestServer: (serverId: string) => void;
@@ -150,6 +155,7 @@ function ServerCard({
   isRetesting,
   isToggling,
   onEditServer,
+  onInsertText,
   onRemoveServer,
   onRetestServer,
   onToggleServerEnabled,
@@ -158,6 +164,7 @@ function ServerCard({
   isRetesting: boolean;
   isToggling: boolean;
   onEditServer: (serverId: string) => void;
+  onInsertText: (text: string) => void;
   onRemoveServer: (serverId: string) => void;
   onRetestServer: (serverId: string) => void;
   onToggleServerEnabled: (serverId: string) => void;
@@ -254,6 +261,10 @@ function ServerCard({
           </p>
         ) : null}
 
+        <McpExtras server={server} onInsertText={onInsertText} />
+
+        <McpLogDialog serverId={server.id} serverName={server.name} />
+
         {server.tools.length > 0 ? (
           <>
             <button
@@ -313,6 +324,8 @@ export function SidebarToolsContent({
   onDeletePrompt,
   onSelectPrompt,
   onAddServer,
+  onImportServers,
+  onInsertText,
   onEditServer,
   onRemoveServer,
   onRetestServer,
@@ -382,6 +395,7 @@ export function SidebarToolsContent({
               <Plus className="size-3.5" />
               {t("sidebar.addMcp")}
             </button>
+            <McpImportDialog existingNames={servers.map((server) => server.name)} onImport={onImportServers} />
 
             {servers.length > 0 && (
               <div className="mt-3 flex flex-col gap-2">
@@ -391,6 +405,7 @@ export function SidebarToolsContent({
                     isRetesting={retestingServerIds.includes(server.id)}
                     isToggling={togglingServerIds.includes(server.id)}
                     onEditServer={onEditServer}
+                    onInsertText={onInsertText}
                     onRemoveServer={onRemoveServer}
                     onRetestServer={onRetestServer}
                     onToggleServerEnabled={onToggleServerEnabled}

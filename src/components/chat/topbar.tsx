@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Boxes, Check, Copy, MessageSquarePlus, MoonStar, RefreshCw, Settings, Sun } from "@/components/ui/icons";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { clearSessionStorage } from "@/lib/api-client";
 
 type Props = {
   onNewConversation?: () => void;
@@ -33,7 +34,7 @@ export function Topbar({
       window.setTimeout(() => setResetPending(false), 3000);
       return;
     }
-    sessionStorage.clear();
+    clearSessionStorage();
     localStorage.clear();
     window.location.reload();
   }

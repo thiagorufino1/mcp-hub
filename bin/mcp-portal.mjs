@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from "child_process";
+import { randomBytes } from "crypto";
 import { existsSync } from "fs";
-import { createServer } from "net";
 import { dirname, join } from "path";
 import open from "open";
 import { fileURLToPath } from "url";
+import { findFreePort, parsePort } from "./port.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const serverPath = join(__dirname, "..", ".next", "standalone", "server.js");
@@ -37,7 +38,7 @@ if (args.includes("--help") || args.includes("-h")) {
 const portFlagIndex = args.indexOf("--port");
 const requestedPort =
   portFlagIndex !== -1 && args[portFlagIndex + 1]
-    ? parseInt(args[portFlagIndex + 1], 10)
+    ? parsePort(args[portFlagIndex + 1])
     : 3000;
 
 const hostFlagIndex = args.indexOf("--host");
@@ -46,7 +47,7 @@ const requestedHost =
     ? args[hostFlagIndex + 1]
     : "127.0.0.1";
 
-if (!Number.isInteger(requestedPort) || requestedPort < 1 || requestedPort > 65535) {
+if (requestedPort === null) {
   console.error("Invalid --port value. Use integer between 1 and 65535.");
   process.exit(1);
 }
@@ -63,18 +64,6 @@ if (!existsSync(serverPath)) {
   process.exit(1);
 }
 
-async function findFreePort(startPort, host) {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(startPort, host, () => {
-      const address = server.address();
-      const port = typeof address === "object" && address ? address.port : startPort;
-      server.close(() => resolve(port));
-    });
-    server.on("error", () => resolve(findFreePort(startPort + 1, host)));
-  });
-}
-
 async function waitForServer(url, maxMs = 30000) {
   const start = Date.now();
   while (Date.now() - start < maxMs) {
@@ -89,8 +78,15 @@ async function waitForServer(url, maxMs = 30000) {
   return false;
 }
 
-const port = await findFreePort(requestedPort, requestedHost);
+const port = await findFreePort(requestedPort, requestedHost).catch((error) => {
+  console.error(`Could not listen on ${requestedHost}:${requestedPort}: ${error.message}`);
+  process.exit(1);
+});
 const url = `http://${requestedHost === "::1" ? "[::1]" : requestedHost}:${port}`;
+
+// Other local processes can reach the port, but only the link below carries the token.
+const token = randomBytes(32).toString("base64url");
+const appUrl = `${url}/#token=${token}`;
 
 console.log(`\n  mcp-hub starting on ${url} ...\n`);
 
@@ -100,6 +96,7 @@ const child = spawn(process.execPath, [serverPath], {
     PORT: String(port),
     HOSTNAME: requestedHost,
     NODE_ENV: "production",
+    MCP_HUB_TOKEN: token,
   },
   stdio: "inherit",
 });
@@ -114,14 +111,14 @@ child.on("close", (code) => process.exit(code ?? 0));
 const ready = await waitForServer(url);
 if (ready) {
   if (shouldOpenBrowser) {
-    console.log(`  Ready - opening ${url}\n`);
-    await open(url).catch((error) => {
-      console.error("  Browser open failed. Open manually:", url);
+    console.log(`  Ready - opening ${appUrl}\n`);
+    await open(appUrl).catch((error) => {
+      console.error("  Browser open failed. Open manually:", appUrl);
       console.error(`  Reason: ${error.message}`);
     });
   } else {
-    console.log(`  Ready - browser auto-open disabled. Visit ${url}\n`);
+    console.log(`  Ready - browser auto-open disabled. Visit ${appUrl}\n`);
   }
 } else {
-  console.error("  Server did not respond in time. Open manually:", url);
+  console.error("  Server did not respond in time. Open manually:", appUrl);
 }

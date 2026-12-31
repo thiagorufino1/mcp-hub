@@ -10,6 +10,7 @@ import { createXai } from "@ai-sdk/xai";
 import type { LanguageModel } from "ai";
 
 import type { LLMConfig } from "@/types/llm-config";
+import { normalizeAzureBaseUrl } from "./azure-url.ts";
 
 export function getModel(config: LLMConfig): LanguageModel {
   switch (config.provider) {
@@ -66,9 +67,4 @@ export function getModel(config: LLMConfig): LanguageModel {
       return deepseek(config.model);
     }
   }
-}
-
-function normalizeAzureBaseUrl(endpoint: string): string {
-  const trimmed = endpoint.trim().replace(/\/+$/, "");
-  return trimmed.endsWith("/openai") ? trimmed : `${trimmed}/openai`;
 }

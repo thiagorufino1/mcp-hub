@@ -7,6 +7,8 @@ import {
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 import { isToolExecutionAllowed } from "@/lib/mcp-authorization";
+import { listAllPages, promptToText, resourceToText } from "@/lib/mcp-content";
+import { recordMcpFailure, tapTransport } from "@/lib/mcp-log";
 import { isOAuthTokenExpired, refreshMcpOAuthToken } from "@/lib/mcp-oauth";
 import type {
   McpDiscoveredTool,
@@ -69,7 +71,7 @@ async function resolveOAuthConfig(server: McpServerConfig) {
     return server.oauth;
   }
 
-  return (await refreshMcpOAuthToken(server.oauth)) ?? server.oauth;
+  return (await refreshMcpOAuthToken(server.oauth, server.url ?? "")) ?? server.oauth;
 }
 
 async function maybeRefreshOAuth(server: McpServerConfig, force = false) {
@@ -78,7 +80,7 @@ async function maybeRefreshOAuth(server: McpServerConfig, force = false) {
   }
 
   const refreshed = force
-    ? await refreshMcpOAuthToken(server.oauth)
+    ? await refreshMcpOAuthToken(server.oauth, server.url ?? "")
     : await resolveOAuthConfig(server);
   if (!refreshed) {
     return server;
@@ -144,7 +146,19 @@ async function createConnectedClient(server: McpServerConfig) {
   const connection = await buildTransport(server);
   const transport = connection.transport;
   const resolvedServer = connection.server;
-  await client.connect(transport);
+  const secrets = [
+    ...Object.values(resolvedServer.env ?? {}),
+    ...Object.values(resolvedServer.headers ?? {}),
+    resolvedServer.oauth?.accessToken,
+    resolvedServer.oauth?.refreshToken,
+    resolvedServer.oauth?.clientSecret,
+  ].filter((value): value is string => Boolean(value));
+  try {
+    await client.connect(tapTransport(transport, resolvedServer.id, secrets));
+  } catch (error) {
+    recordMcpFailure(resolvedServer.id, "connect", error, secrets);
+    throw error;
+  }
 
   return {
     client,
@@ -211,6 +225,8 @@ export function createInspectableServerConfig(server: MutableMcpServer): McpServ
     lastCheckedAt: server.lastCheckedAt,
     name: server.name,
     tools: server.tools ?? [],
+    prompts: server.prompts,
+    resources: server.resources,
     transport: server.transport,
     url: server.url,
   };
@@ -221,9 +237,26 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
     const { result, server: resolvedServer } = await withOAuthRetry(server, async (resolved) => {
       const connection = await createConnectedClient(resolved);
       try {
-        const toolsResult = await connection.client.listTools();
+        const toolsResult = connection.client.getServerCapabilities()?.tools
+          ? await connection.client.listTools()
+          : { tools: [] };
 
-        return toolsResult.tools.map((tool) => ({
+        const capabilities = connection.client.getServerCapabilities();
+        // A server that fails to list these still works for its tools; the error is in the log.
+        const prompts = capabilities?.prompts
+          ? await listAllPages(async (cursor) => {
+              const page = await connection.client.listPrompts({ cursor });
+              return { items: page.prompts, nextCursor: page.nextCursor };
+            }).catch(() => [])
+          : [];
+        const resources = capabilities?.resources
+          ? await listAllPages(async (cursor) => {
+              const page = await connection.client.listResources({ cursor });
+              return { items: page.resources, nextCursor: page.nextCursor };
+            }).catch(() => [])
+          : [];
+
+        const tools = toolsResult.tools.map((tool) => ({
           description: tool.description,
           inputSchema:
             tool.inputSchema && typeof tool.inputSchema === "object"
@@ -237,11 +270,26 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
           readOnly: tool.annotations?.readOnlyHint ?? false,
           isDestructive: tool.annotations?.destructiveHint === true,
         }));
+
+        return {
+          tools,
+          prompts: prompts.map((prompt) => ({
+            name: prompt.name,
+            description: prompt.description,
+            arguments: prompt.arguments,
+          })),
+          resources: resources.map((resource) => ({
+            uri: resource.uri,
+            name: resource.name,
+            description: resource.description,
+          })),
+        };
       } finally {
         await connection.close();
       }
     });
-    const tools: McpDiscoveredTool[] = result;
+    const { prompts, resources } = result;
+    const tools: McpDiscoveredTool[] = result.tools;
 
     return {
       server: {
@@ -256,6 +304,8 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
         errorMessage: undefined,
         lastCheckedAt: String(Date.now()),
         tools,
+        prompts,
+        resources,
       },
     };
   } catch (error) {
@@ -299,6 +349,35 @@ export async function executeMcpTool(
   }
 
   return result;
+}
+
+async function withClient<T>(
+  server: McpServerConfig,
+  action: (client: Client) => Promise<T>,
+) {
+  const { result } = await withOAuthRetry(server, async (resolved) => {
+    const { client, close } = await createConnectedClient(resolved);
+    try {
+      return await action(client);
+    } finally {
+      await close();
+    }
+  });
+  return result;
+}
+
+export async function getMcpPromptText(
+  server: McpServerConfig,
+  name: string,
+  args: Record<string, string>,
+) {
+  return withClient(server, async (client) =>
+    promptToText(await client.getPrompt({ name, arguments: args })),
+  );
+}
+
+export async function readMcpResourceText(server: McpServerConfig, uri: string) {
+  return withClient(server, async (client) => resourceToText(await client.readResource({ uri })));
 }
 
 export function supportsOpenAIMcpTool(server: McpServerConfig) {

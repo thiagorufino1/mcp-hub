@@ -11,6 +11,7 @@ import {
 } from "@/lib/client-storage";
 import { LEGACY_LLM_CONFIG_STORAGE_KEY, LLM_CONFIGURED_COOKIE } from "@/types/llm-config";
 import type { LLMConfig } from "@/types/llm-config";
+import { apiFetch } from "@/lib/api-client";
 import { buildLLMConfig, ProviderForm } from "./provider-form";
 import { PROVIDERS, ProviderSelector } from "./provider-selector";
 
@@ -64,7 +65,7 @@ export function LlmSetupShell() {
     setTestResult(null);
 
     try {
-      const response = await fetch("/api/llm/test", {
+      const response = await apiFetch("/api/llm/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ llmConfig }),
