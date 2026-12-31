@@ -2,6 +2,51 @@ export type AppLocale = "pt-BR" | "en";
 
 export type TranslationKey =
   | "app.name"
+  | "play.models"
+  | "play.mcp"
+  | "play.settings"
+  | "play.newChat"
+  | "play.inspect"
+  | "play.close"
+  | "play.noModel"
+  | "play.addModel"
+  | "play.addServer"
+  | "play.noServers"
+  | "play.tools"
+  | "play.edit"
+  | "play.remove"
+  | "play.retest"
+  | "play.enabled"
+  | "play.ask"
+  | "play.allow"
+  | "play.block"
+  | "play.allowOnce"
+  | "play.deny"
+  | "play.wantsToRun"
+  | "play.denied"
+  | "play.running"
+  | "play.done"
+  | "play.failed"
+  | "play.waiting"
+  | "play.args"
+  | "play.result"
+  | "play.raw"
+  | "play.simple"
+  | "play.copy"
+  | "play.regenerate"
+  | "play.placeholder"
+  | "play.send"
+  | "play.stop"
+  | "play.attach"
+  | "play.dictate"
+  | "play.dictateNotice"
+  | "play.removeAttachment"
+  | "play.noCalls"
+  | "play.hello"
+  | "play.listTools"
+  | "play.tryTool"
+  | "play.chart"
+  | "play.classic"
   | "app.version"
   | "theme.label"
   | "theme.light"
@@ -205,6 +250,51 @@ type TranslationTable = Record<TranslationKey, string>;
 
 export const translations: Record<AppLocale, TranslationTable> = {
   "pt-BR": {
+    "play.models": "Modelos",
+    "play.mcp": "Servidores MCP",
+    "play.settings": "Ajustes",
+    "play.newChat": "Nova conversa",
+    "play.inspect": "Inspeção",
+    "play.close": "Fechar",
+    "play.noModel": "Escolher modelo",
+    "play.addModel": "Adicione um modelo para começar a conversar.",
+    "play.addServer": "Adicionar",
+    "play.noServers": "Nenhum servidor ainda. Adicione o primeiro ou importe um mcp.json.",
+    "play.tools": "ferramentas",
+    "play.edit": "Editar",
+    "play.remove": "Remover",
+    "play.retest": "Testar de novo",
+    "play.enabled": "Ativo",
+    "play.ask": "Perguntar",
+    "play.allow": "Permitir sempre",
+    "play.block": "Bloquear",
+    "play.allowOnce": "Permitir uma vez",
+    "play.deny": "Negar",
+    "play.wantsToRun": "quer executar",
+    "play.denied": "Negada",
+    "play.running": "Executando",
+    "play.done": "Concluída",
+    "play.failed": "Falhou",
+    "play.waiting": "Aguardando aprovação",
+    "play.args": "Argumentos",
+    "play.result": "Resultado",
+    "play.raw": "JSON bruto",
+    "play.simple": "Simples",
+    "play.copy": "Copiar",
+    "play.regenerate": "Gerar de novo",
+    "play.placeholder": "Escreva uma mensagem…",
+    "play.send": "Enviar",
+    "play.stop": "Parar",
+    "play.attach": "Anexar arquivo",
+    "play.dictate": "Ditar",
+    "play.dictateNotice": "O ditado usa o reconhecimento de voz do navegador, que pode enviar o áudio a um serviço do fabricante. Continuar?",
+    "play.removeAttachment": "Remover anexo",
+    "play.noCalls": "Nenhuma ferramenta foi chamada nesta conversa.",
+    "play.hello": "O que vamos testar?",
+    "play.listTools": "Quais ferramentas você tem?",
+    "play.tryTool": "Teste uma ferramenta e explique o resultado.",
+    "play.chart": "Mostre um gráfico de exemplo.",
+    "play.classic": "Chat antigo",
     "app.name": "mcp-hub-ui",
     "app.version": `v${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}`,
     "theme.label": "Tema",
@@ -406,6 +496,51 @@ export const translations: Record<AppLocale, TranslationTable> = {
     "topbar.resetConfirm": "Confirmar reset",
   },
   en: {
+    "play.models": "Models",
+    "play.mcp": "MCP servers",
+    "play.settings": "Settings",
+    "play.newChat": "New chat",
+    "play.inspect": "Inspector",
+    "play.close": "Close",
+    "play.noModel": "Choose a model",
+    "play.addModel": "Add a model to start chatting.",
+    "play.addServer": "Add",
+    "play.noServers": "No servers yet. Add one or import an mcp.json.",
+    "play.tools": "tools",
+    "play.edit": "Edit",
+    "play.remove": "Remove",
+    "play.retest": "Test again",
+    "play.enabled": "Enabled",
+    "play.ask": "Ask",
+    "play.allow": "Always allow",
+    "play.block": "Block",
+    "play.allowOnce": "Allow once",
+    "play.deny": "Deny",
+    "play.wantsToRun": "wants to run",
+    "play.denied": "Denied",
+    "play.running": "Running",
+    "play.done": "Done",
+    "play.failed": "Failed",
+    "play.waiting": "Waiting for approval",
+    "play.args": "Arguments",
+    "play.result": "Result",
+    "play.raw": "Raw JSON",
+    "play.simple": "Simple",
+    "play.copy": "Copy",
+    "play.regenerate": "Regenerate",
+    "play.placeholder": "Write a message…",
+    "play.send": "Send",
+    "play.stop": "Stop",
+    "play.attach": "Attach file",
+    "play.dictate": "Dictate",
+    "play.dictateNotice": "Dictation uses the browser's speech recognition, which may send audio to the vendor's service. Continue?",
+    "play.removeAttachment": "Remove attachment",
+    "play.noCalls": "No tool was called in this conversation.",
+    "play.hello": "What are we testing?",
+    "play.listTools": "Which tools do you have?",
+    "play.tryTool": "Try one tool and explain the result.",
+    "play.chart": "Show a sample chart.",
+    "play.classic": "Classic chat",
     "app.name": "mcp-hub-ui",
     "app.version": `v${process.env.NEXT_PUBLIC_APP_VERSION ?? "0.0.0"}`,
     "theme.label": "Theme",
