@@ -1,3 +1,4 @@
+import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
 import {
   buildMcpOAuthAuthorizationUrl,
   createPkcePair,
@@ -17,6 +18,9 @@ const OAuthStartSchema = z.object({
 });
 
 export async function POST(request: Request) {
+  const rejected = rejectUnsafeApiRequest(request);
+  if (rejected) return rejected;
+
   let body: z.infer<typeof OAuthStartSchema>;
 
   try {

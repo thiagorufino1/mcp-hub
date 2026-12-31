@@ -326,3 +326,43 @@ textarea {
 .thinking-dot {
   animation: pulse-dot 1.4s ease-in-out infinite;
 }
+
+/* Chat area: its own font, text size and tones, taken from the Portal MCP chat. */
+.chat-surface {
+  font-family: var(--font-chat), "Segoe UI", sans-serif;
+}
+
+.chat-surface .markdown-body {
+  font-size: 14px;
+  line-height: 1.7142857;
+}
+
+html:not(.dark) .chat-surface {
+  --color-primary: #0969da;
+  --color-primary-soft: rgba(9, 105, 218, 0.12);
+  --color-text-primary: #1f2328;
+  --color-text-secondary: #656d76;
+  --color-border: #d0d7de;
+  --color-surface-muted: #f3f4f6;
+  color: hsl(220 13% 18%);
+}
+
+/* Follows the app theme (.dark). Tailwind's dark: variant follows the OS here instead. */
+.chat-card {
+  background: var(--color-surface);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 12px 32px rgba(15, 23, 42, 0.06);
+}
+
+.dark .chat-card {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.chat-card.chat-card-error {
+  box-shadow: 0 0 0 1px var(--color-error-soft);
+}
+
+.chat-card.chat-card-stopped {
+  box-shadow: 0 0 0 1px var(--color-warning-soft);
+}
