@@ -13,6 +13,7 @@ import { formatTokenCount } from "@/lib/utils";
 import { LLM_CONFIGURED_COOKIE } from "@/types/llm-config";
 import type { LLMConfig } from "@/types/llm-config";
 import type { TokenUsage } from "@/types/chat";
+import { apiFetch } from "@/lib/api-client";
 
 type ProviderType = LLMConfig["provider"];
 
@@ -53,7 +54,7 @@ export function LlmConfigSection({ value, onChange, usageTotals, usageState }: P
     if (!value) return;
     setIsRetesting(true);
     try {
-      const response = await fetch("/api/llm/test", {
+      const response = await apiFetch("/api/llm/test", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ llmConfig: value }),

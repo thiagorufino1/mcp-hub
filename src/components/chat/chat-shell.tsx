@@ -6,7 +6,7 @@ import { ChatThread } from "@/components/chat/chat-thread";
 import { ConversationStarters } from "@/components/chat/conversation-starters";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
 import { McpServerDialog } from "@/components/chat/mcp-server-dialog";
-import { MessageComposer } from "@/components/chat/message-composer";
+import { MessageComposer, type MessageComposerHandle } from "@/components/chat/message-composer";
 import { SidebarDrawer } from "@/components/chat/sidebar-drawer";
 import { SidebarTools } from "@/components/chat/sidebar-tools";
 import type { SystemPrompt } from "@/components/chat/system-prompt-section";
@@ -30,6 +30,7 @@ import type { ChatStreamEvent, Message, ToolEvent } from "@/types/chat";
 import type { McpInspectResponse, McpServerConfig } from "@/types/mcp";
 import type { LLMConfig } from "@/types/llm-config";
 import { LEGACY_LLM_CONFIG_STORAGE_KEY } from "@/types/llm-config";
+import { apiFetch } from "@/lib/api-client";
 
 const MESSAGE_STORAGE_KEY = "ai-chat-messages";
 const TOOL_EVENT_STORAGE_KEY = "ai-chat-tool-events";
@@ -91,6 +92,8 @@ function normalizeStoredServer(server: Partial<McpServerConfig>): McpServerConfi
     name: server.name,
     oauth: server.oauth,
     tools: Array.isArray(server.tools) ? server.tools : [],
+    prompts: Array.isArray(server.prompts) ? server.prompts : [],
+    resources: Array.isArray(server.resources) ? server.resources : [],
     transport: server.transport,
     url: server.url,
   };
@@ -155,6 +158,7 @@ export function ChatShell() {
   const [llmConfig, setLlmConfig] = useState<LLMConfig | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [scrollRequest, setScrollRequest] = useState(0);
+  const composerRef = useRef<MessageComposerHandle>(null);
   const currentAssistantIdRef = useRef<string | null>(null);
   const currentRequestIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -402,7 +406,7 @@ export function ChatShell() {
   }
 
   const inspectServer = useCallback(async (server: McpServerConfig) => {
-    const response = await fetch("/api/mcp/inspect", {
+    const response = await apiFetch("/api/mcp/inspect", {
       body: JSON.stringify({ server }),
       headers: { "Content-Type": "application/json" },
       method: "POST",
@@ -553,6 +557,16 @@ export function ChatShell() {
     }
   }
 
+  function handleImportServers(servers: McpServerConfig[]) {
+    setMcpServers((current) => [...current, ...servers]);
+  }
+
+  function handleInsertText(text: string) {
+    setIsSidebarOpen(false);
+    // The drawer returns focus as it closes, so wait for it before focusing the message box.
+    window.setTimeout(() => composerRef.current?.insertText(text));
+  }
+
   async function handleSaveServer(server: McpServerConfig) {
     const preparedServer =
       server.authMode === "oauth" && !server.oauth?.accessToken
@@ -583,7 +597,7 @@ export function ChatShell() {
     }
 
     const redirectUri = new URL("/oauth/callback", window.location.origin).toString();
-    const response = await fetch("/api/mcp/oauth/start", {
+    const response = await apiFetch("/api/mcp/oauth/start", {
       body: JSON.stringify({
         clientName: server.oauth?.clientName?.trim() || "MCP Hub",
         clientId: server.oauth?.clientId?.trim() || undefined,
@@ -646,12 +660,13 @@ export function ChatShell() {
         throw new Error("OAuth session expired.");
       }
 
-      const exchangeResponse = await fetch("/api/mcp/oauth/exchange", {
+      const exchangeResponse = await apiFetch("/api/mcp/oauth/exchange", {
         body: JSON.stringify({
           clientId: stored.clientId,
           clientSecret: stored.clientSecret,
           code: callback.code,
           codeVerifier: stored.codeVerifier,
+          mcpUrl: server.url ?? "",
           redirectUri: stored.redirectUri,
           state: stored.state,
           tokenEndpoint: stored.tokenEndpoint,
@@ -798,7 +813,7 @@ export function ChatShell() {
 
     try {
       const now = Date.now();
-      const response = await fetch("/api/chat", {
+      const response = await apiFetch("/api/chat", {
         body: JSON.stringify({
           customPrompt: systemPrompts.find((p) => p.id === activePromptId)?.content || undefined,
           llmConfig: llmConfig ?? undefined,
@@ -1011,7 +1026,7 @@ export function ChatShell() {
     );
 
     try {
-      const response = await fetch("/api/feedback", {
+      const response = await apiFetch("/api/feedback", {
         body: JSON.stringify({ messageId, feedback: value, content: messageContent }),
         headers: { "Content-Type": "application/json" },
         method: "POST",
@@ -1186,6 +1201,8 @@ export function ChatShell() {
           setIsSidebarOpen(false);
           setIsMcpDialogOpen(true);
         }}
+        onImportServers={handleImportServers}
+        onInsertText={handleInsertText}
         onRemoveServer={handleRemoveServer}
         onRetestServer={handleRetestServer}
         onToggleServerEnabled={handleToggleServerEnabled}
@@ -1226,6 +1243,8 @@ export function ChatShell() {
                 setEditingServerId(serverId);
                 setIsMcpDialogOpen(true);
               }}
+              onImportServers={handleImportServers}
+              onInsertText={handleInsertText}
               onRemoveServer={handleRemoveServer}
               onRetestServer={handleRetestServer}
               onToggleServerEnabled={handleToggleServerEnabled}
@@ -1254,6 +1273,7 @@ export function ChatShell() {
             ) : null}
             <div className="shrink-0 px-3 pb-4 pt-2 sm:px-5">
               <MessageComposer
+                ref={composerRef}
                 isSubmitting={isStreaming}
                 onStop={handleStop}
                 onSubmit={handleSubmit}

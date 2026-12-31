@@ -51,6 +51,7 @@ pnpm-debug.log*
 Thumbs.db
 
 # Local scratch files
+/.review/
 CLAUDE.md
 RELEASE_AGENT_GUIDE.md
 current-ui.png

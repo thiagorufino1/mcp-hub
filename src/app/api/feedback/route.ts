@@ -1,6 +1,10 @@
+import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
 import { type NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
+  const rejected = rejectUnsafeApiRequest(request);
+  if (rejected) return rejected;
+
   try {
     const body = (await request.json()) as {
       messageId: string;

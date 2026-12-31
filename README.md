@@ -38,7 +38,7 @@ MCP Hub consists of two components that work together:
 
 **MCP Hub Client**: A React-based web UI served by the local server. It provides the interface for configuring providers, managing MCP connections, inspecting tool schemas, and running multi-turn chats with live tool call traces.
 
-All traffic stays on `localhost` except direct calls to the LLM providers you configure.
+The web UI and its API listen on `localhost` only. The server makes outbound connections to what you configure: LLM providers, remote MCP servers and their OAuth endpoints. MCP `stdio` servers run as processes on your machine and may open their own connections.
 
 ---
 
@@ -121,6 +121,10 @@ Connect to MCP servers over all three transports:
 
 Inspect tools, schemas, and execute calls directly from the sidebar.
 
+- Import servers from an `mcp.json` file (`mcpServers` or `servers`); they are added disabled
+- MCP prompts and resources: pick one to put its text in the message box
+- MCP log per server: requests, responses, durations and errors, kept in memory only
+
 - Remote MCP auth support: custom headers or OAuth 2.0 when the server requires it
 - OAuth discovery follows MCP protected-resource metadata and authorization-server metadata
 - Discovery fallback supports root metadata, path-based metadata such as `/mcp`, and `WWW-Authenticate` hints
@@ -164,6 +168,9 @@ Runs locally on loopback interfaces only. Credentials are sent only to providers
 - Chat history and non-sensitive UI preferences may persist locally
 - MCP `stdio` servers are spawned as child processes, so only connect to servers you trust
 - CLI refuses non-local host binding by design
+- The local API rejects requests from other websites and requires `application/json`
+- The CLI creates a token for each run and opens the app with it in the link (`#token=...`). Without it the API answers 401, so use the link printed in the terminal. On shared machines, other users may be able to see the browser command line
+- OAuth destinations are restricted: HTTPS, or HTTP on loopback for a loopback MCP server. Internal addresses are reachable only on the host of an internal MCP server you configured
 
 See [SECURITY.md](./SECURITY.md) for the full security model.
 

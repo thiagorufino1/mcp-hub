@@ -6,6 +6,7 @@ import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
 
 import { ChartBlock, parseChartSpec } from "@/components/chat/chart-block";
+import { isImageUrl } from "@/lib/image-url";
 
 type ContentSegment =
   | { type: "markdown"; value: string }
@@ -164,7 +165,7 @@ function pushMarkdownWithStandaloneImages(segments: ContentSegment[], raw: strin
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (looksLikeImageUrl(trimmed)) {
+    if (isImageUrl(trimmed)) {
       flushBuffer();
       segments.push({ type: "image", value: trimmed });
       continue;
@@ -210,10 +211,6 @@ function MarkdownImage({ src, alt }: { src?: string | Blob; alt?: string }) {
       {alt ? <figcaption className="border-t border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-xs text-muted-foreground">{alt}</figcaption> : null}
     </figure>
   );
-}
-
-function looksLikeImageUrl(value: string) {
-  return /^https?:\/\/\S+$/i.test(value) && (/\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(value) || value.includes("cdn.shopify.com"));
 }
 
 function toNodeArray(children: ReactNode): ReactNode[] {

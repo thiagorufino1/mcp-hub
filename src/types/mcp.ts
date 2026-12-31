@@ -33,6 +33,18 @@ export type McpDiscoveredTool = {
   };
 };
 
+export type McpDiscoveredPrompt = {
+  name: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+};
+
+export type McpDiscoveredResource = {
+  uri: string;
+  name: string;
+  description?: string;
+};
+
 export type McpServerConfig = {
   id: string;
   name: string;
@@ -47,6 +59,8 @@ export type McpServerConfig = {
   headers?: Record<string, string>;
   oauth?: McpOAuthConfig;
   tools: McpDiscoveredTool[];
+  prompts?: McpDiscoveredPrompt[];
+  resources?: McpDiscoveredResource[];
   connectionStatus: McpConnectionStatus;
   errorMessage?: string;
   lastCheckedAt?: string;

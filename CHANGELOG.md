@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.10] - 2026-12-31
+
+Security release. Updating is recommended for everyone on 1.0.9 or earlier.
+
+### Security
+- The local API accepts only the app itself and local JSON clients, and the CLI adds a per-run access token
+- Stricter validation of OAuth endpoints
+- `dev` and `start` listen on 127.0.0.1 only, security headers were added and the CLI port is validated
+- Dependencies updated
+
+### Added
+- Import of MCP servers from `mcp.json` (added disabled)
+- MCP message log with masked credentials
+- MCP prompts and resources
+
+### Changed
+- Visual refresh of the chat
+- An internal MCP server that signs in through a different internal host, or over plain HTTP outside this machine, is now blocked
+
+### Fixed
+- Streaming no longer drops events when a separator is split across chunks
+
 ## [1.0.9] - 2026-05-04
 
 ### Added

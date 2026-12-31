@@ -1,9 +1,12 @@
 import type { Metadata } from "next";
+import { Manrope } from "next/font/google";
 
 import { ChatErrorBoundary } from "@/components/chat-error-boundary";
 import { AppProviders } from "@/components/providers/app-providers";
 
 import "./globals.css";
+
+const chatFont = Manrope({ subsets: ["latin"], variable: "--font-chat" });
 
 export const metadata: Metadata = {
   title: "MCP Hub",
@@ -22,7 +25,7 @@ export default function RootLayout({
 }>) {
   return (
     <html data-scroll-behavior="smooth" lang="pt-BR" suppressHydrationWarning>
-      <body>
+      <body className={chatFont.variable}>
         <AppProviders>
           <ChatErrorBoundary>{children}</ChatErrorBoundary>
         </AppProviders>

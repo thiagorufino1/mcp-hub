@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
 import { Badge } from "@/components/ui/badge";
+import { isImageUrl } from "@/lib/image-url";
 import { cn } from "@/lib/utils";
 import type { ToolEvent } from "@/types/chat";
 
@@ -49,10 +50,10 @@ export function ToolActivityCard({ event }: { event: ToolEvent }) {
 
   return (
     <div className="w-full">
-      <div className="workspace-panel rounded-[20px] px-3 py-2.5 sm:px-4">
+      <div className="rounded-[20px] chat-card px-3 py-2.5 sm:px-4">
         <button className="flex w-full items-center gap-3 text-left" onClick={() => setIsExpanded((current) => !current)} type="button">
           <div className="flex min-w-0 flex-1 items-center gap-3">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-full text-white" style={{ background: "var(--gradient-action)" }}>
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--color-primary)]/12 bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
               <Wrench className="size-4" />
             </div>
 
@@ -76,7 +77,7 @@ export function ToolActivityCard({ event }: { event: ToolEvent }) {
         </button>
 
         {isExpanded ? (
-          <div className="mt-2.5 space-y-3 rounded-[16px] border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2.5 sm:px-4">
+          <div className="mt-2.5 space-y-3 rounded-[16px] bg-[var(--color-surface-muted)] px-3 py-2.5 sm:px-4">
             {imageUrls.length > 0 ? (
               <div>
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("tool.imagesDetected")}</p>
@@ -91,7 +92,7 @@ export function ToolActivityCard({ event }: { event: ToolEvent }) {
             {event.argsText ? (
               <div>
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("tool.arguments")}</p>
-                <pre className="app-scroll max-h-[120px] overflow-x-auto rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 text-[11px] text-[var(--color-text-secondary)]">
+                <pre className="app-scroll max-h-[120px] overflow-x-auto px-3 py-1 text-[11px] text-[var(--color-text-secondary)]">
                   {event.argsText}
                 </pre>
               </div>
@@ -100,7 +101,7 @@ export function ToolActivityCard({ event }: { event: ToolEvent }) {
             {event.summary ? (
               <div>
                 <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t("tool.result")}</p>
-                <pre className="app-scroll max-h-[260px] overflow-y-auto break-all whitespace-pre-wrap rounded-[14px] border border-[var(--color-border)] bg-[var(--color-surface-muted)] px-3 py-2 font-mono text-[11px] leading-5 text-[var(--color-text-secondary)]">
+                <pre className="app-scroll max-h-[260px] overflow-y-auto break-all whitespace-pre-wrap px-3 py-1 font-mono text-[11px] leading-5 text-[var(--color-text-secondary)]">
                   {formattedSummary}
                 </pre>
               </div>
@@ -163,7 +164,7 @@ function extractImageUrlsFromText(input?: string) {
 
   const regex = /https?:\/\/[^\s"'`)\]}]+/g;
   for (const match of input.match(regex) ?? []) {
-    if (looksLikeImageUrl(match)) {
+    if (isImageUrl(match)) {
       urls.add(cleanUrl(match));
     }
   }
@@ -175,7 +176,7 @@ function collectImageUrls(value: unknown, urls: Set<string>) {
   if (!value) return;
 
   if (typeof value === "string") {
-    if (looksLikeImageUrl(value)) {
+    if (isImageUrl(value)) {
       urls.add(cleanUrl(value));
     }
     return;
@@ -190,7 +191,7 @@ function collectImageUrls(value: unknown, urls: Set<string>) {
 
   if (typeof value === "object") {
     for (const [key, nested] of Object.entries(value)) {
-      if (typeof nested === "string" && isImageKey(key) && looksLikeImageUrl(nested)) {
+      if (typeof nested === "string" && isImageKey(key) && isImageUrl(cleanUrl(nested))) {
         urls.add(cleanUrl(nested));
       }
       collectImageUrls(nested, urls);
@@ -200,11 +201,6 @@ function collectImageUrls(value: unknown, urls: Set<string>) {
 
 function isImageKey(key: string) {
   return ["image", "image_url", "imageUrl", "src", "thumbnail", "thumbnail_url", "url"].includes(key);
-}
-
-function looksLikeImageUrl(url: string) {
-  const clean = cleanUrl(url);
-  return /^https?:\/\//i.test(clean) && (/\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(clean) || clean.includes("cdn.shopify.com"));
 }
 
 function cleanUrl(url: string) {

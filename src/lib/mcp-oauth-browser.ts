@@ -1,5 +1,7 @@
 "use client";
 
+import { isSafeAuthorizationUrl } from "./oauth-url.ts";
+
 export type PendingMcpOAuth = {
   authorizationServerUrl: string;
   clientId: string;
@@ -42,6 +44,11 @@ export function waitForMcpOAuthCallback(
   options?: { timeoutMs?: number },
 ) {
   return new Promise<{ code?: string; error?: string; errorDescription?: string }>((resolve, reject) => {
+    if (!isSafeAuthorizationUrl(authUrl)) {
+      reject(new Error("Blocked unsafe OAuth authorization URL."));
+      return;
+    }
+
     let popup: Window | null = null;
     let timeoutId: number | undefined;
     let intervalId: number | undefined;
