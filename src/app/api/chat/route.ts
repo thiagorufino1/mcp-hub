@@ -1,6 +1,6 @@
 import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
-import { jsonSchema, stepCountIs, streamText, tool } from "ai";
-import type { ModelMessage } from "@ai-sdk/provider-utils";
+import { jsonSchema, isStepCount, streamText, tool } from "ai";
+import type { ModelMessage } from "ai";
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
@@ -159,18 +159,18 @@ async function streamWithAISDK(body: ChatRequestBody) {
 
         const result = streamText({
           model: getModel(body.llmConfig as LLMConfig),
-          messages: buildConversation(
+          ...buildConversation(
             userPrompt,
             body.customPrompt,
             body.messages ?? [],
             resolvedServers,
           ),
-          stopWhen: stepCountIs(6),
+          stopWhen: isStepCount(6),
           toolChoice: "auto",
           tools: buildAiSdkTools(resolvedServers, body.requestId, enqueue),
         });
 
-        for await (const part of result.fullStream) {
+        for await (const part of result.stream) {
           switch (part.type) {
             case "text-delta":
               if (!part.text) break;
@@ -208,7 +208,7 @@ async function streamWithAISDK(body: ChatRequestBody) {
           type: "message_end",
           id: assistantId,
           requestId: body.requestId,
-          usage: finalUsage ?? mapUsage(await result.totalUsage),
+          usage: finalUsage ?? mapUsage(await result.usage),
         });
       } catch (error) {
         enqueue({
@@ -279,7 +279,7 @@ function buildConversation(
   customPrompt: string | undefined,
   messages: Array<Pick<Message, "content" | "role">>,
   mcpServers: McpServerConfig[],
-): ModelMessage[] {
+): { instructions: string; messages: ModelMessage[] } {
   const contextualServers = mcpServers.filter((s) => s.connectionStatus === "connected");
   const contextPrompt = buildMcpContext(contextualServers);
   const defaultPrompt = [
@@ -309,7 +309,7 @@ function buildConversation(
     history.push({ role: "user", content: userPrompt });
   }
 
-  return [{ role: "system", content: instructions }, ...history];
+  return { instructions, messages: history };
 }
 
 function buildAiSdkTools(

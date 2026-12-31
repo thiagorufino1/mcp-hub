@@ -50,3 +50,8 @@ test("provider-logo uses @lobehub/icons not text labels", () => {
     "provider-logo.tsx must not use text label fallbacks",
   );
 });
+
+test("requires the Node.js version the stack was validated on", () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
+  assert.equal(manifest.engines.node, ">=24.15");
+});

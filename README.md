@@ -84,7 +84,7 @@ npx @thiagorufino/mcp-hub --host ::1
 npx @thiagorufino/mcp-hub --help
 ```
 
-**Requires Node.js 20+**
+**Requires Node.js 24.15+**
 
 The public CLI refuses non-local host binding. Allowed hosts: `127.0.0.1`, `localhost`, `::1`.
 

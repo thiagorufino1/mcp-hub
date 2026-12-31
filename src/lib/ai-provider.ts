@@ -2,7 +2,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createAzure } from "@ai-sdk/azure";
 import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { createDeepSeek } from "@ai-sdk/deepseek";
-import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createGoogle } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createMistral } from "@ai-sdk/mistral";
 import { createOpenAI } from "@ai-sdk/openai";
@@ -28,7 +28,7 @@ export function getModel(config: LLMConfig): LanguageModel {
       return azure.chat(config.deployment);
     }
     case "google": {
-      const google = createGoogleGenerativeAI({ apiKey: config.apiKey });
+      const google = createGoogle({ apiKey: config.apiKey });
       return google(config.model);
     }
     case "bedrock": {
