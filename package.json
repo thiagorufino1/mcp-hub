@@ -1,6 +1,6 @@
 {
   "name": "@thiagorufino/mcp-hub",
-  "version": "1.0.9",
+  "version": "1.0.10",
   "private": false,
   "description": "MCP Hub is a local web UI for testing LLMs and MCP servers. Connect providers, inspect tool calls, and run multi-turn chats in one place.",
   "license": "Apache-2.0",
