@@ -1,3 +1,4 @@
+import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
 import { createInspectableServerConfig, inspectMcpServer } from "@/lib/mcp-client";
 import type { McpInspectResponse, McpServerConfig } from "@/types/mcp";
 
@@ -58,6 +59,9 @@ function describeInspectTarget(server: McpServerConfig) {
 }
 
 export async function POST(request: Request) {
+  const rejected = rejectUnsafeApiRequest(request);
+  if (rejected) return rejected;
+
   let body: { server?: Partial<McpServerConfig> };
   try {
     body = (await request.json()) as { server?: Partial<McpServerConfig> };

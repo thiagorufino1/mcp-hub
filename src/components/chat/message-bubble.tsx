@@ -56,7 +56,7 @@ export function MessageBubble({ message, onFeedback }: Props) {
               </div>
             </div>
           </div>
-          <p className="break-words whitespace-pre-wrap text-[12px] leading-[1.65] text-white">{message.content}</p>
+          <p className="break-words whitespace-pre-wrap text-[14px] leading-6 text-white">{message.content}</p>
         </div>
       </div>
     );
@@ -66,15 +66,15 @@ export function MessageBubble({ message, onFeedback }: Props) {
     <div className="group flex justify-start">
       <div
         className={cn(
-          "workspace-panel w-full rounded-[24px] rounded-tl-[10px] px-4 py-4 sm:px-5",
-          message.status === "error" && "border-[var(--color-error)]/25",
-          message.status === "stopped" && "border-[var(--color-warning)]/25",
+          "w-full rounded-[24px] rounded-tl-[10px] chat-card px-4 py-4 sm:px-5",
+          message.status === "error" && "chat-card-error",
+          message.status === "stopped" && "chat-card-stopped",
         )}
       >
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Avatar className="size-8 border-0">
-              <AvatarFallback className="text-white" style={{ background: "var(--gradient-action)" }}>
+              <AvatarFallback className="bg-[var(--color-primary-soft)] text-[var(--color-primary)]">
                 <Bot className="size-4" />
               </AvatarFallback>
             </Avatar>
@@ -91,7 +91,7 @@ export function MessageBubble({ message, onFeedback }: Props) {
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 gap-1.5 rounded-full px-2.5 !text-[12px] font-normal leading-6 text-muted-foreground opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [&_svg]:size-3.5"
+            className="h-7 gap-1.5 rounded-full px-2.5 !text-[14px] font-normal leading-6 text-muted-foreground opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 [&_svg]:size-4"
             onClick={() => void handleCopy()}
             aria-label={t("message.copyResponse")}
           >

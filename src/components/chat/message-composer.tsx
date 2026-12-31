@@ -1,23 +1,35 @@
 "use client";
 
 import { SendHorizontal, Square } from "@/components/ui/icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 
 import { AudioRecorder } from "@/components/chat/audio-recorder";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
 import { Button } from "@/components/ui/button";
 
+export type MessageComposerHandle = {
+  insertText: (text: string) => void;
+};
+
 type Props = {
+  ref?: Ref<MessageComposerHandle>;
   isSubmitting?: boolean;
   onStop?: () => void;
   onSubmit: (message: string) => Promise<boolean>;
 };
 
-export function MessageComposer({ isSubmitting, onStop, onSubmit }: Props) {
+export function MessageComposer({ ref, isSubmitting, onStop, onSubmit }: Props) {
   const { t } = useAppPreferences();
   const [value, setValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const shouldRefocusRef = useRef(false);
+
+  useImperativeHandle(ref, () => ({
+    insertText(text: string) {
+      setValue((current) => [current, text].filter(Boolean).join("\n\n"));
+      textareaRef.current?.focus();
+    },
+  }), []);
 
   useEffect(() => {
     if (!isSubmitting && shouldRefocusRef.current) {
@@ -46,7 +58,7 @@ export function MessageComposer({ isSubmitting, onStop, onSubmit }: Props) {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[980px] lg:max-w-[min(100%,1000px)] xl:max-w-[min(100%,1040px)] 2xl:max-w-[1080px]">
+    <div className="chat-surface mx-auto w-full max-w-[980px] lg:max-w-[min(100%,1000px)] xl:max-w-[min(100%,1040px)] 2xl:max-w-[1080px]">
       <form
         className="flex w-full items-center gap-3 rounded-[26px] border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-2 shadow-[0_10px_24px_rgba(15,23,42,0.04)]"
         onSubmit={(event) => void handleSubmit(event)}
@@ -76,8 +88,8 @@ export function MessageComposer({ isSubmitting, onStop, onSubmit }: Props) {
             ref={textareaRef}
             aria-describedby="chat-message-help"
             autoComplete="off"
-            className="app-scroll font-sans min-h-[40px] max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-1 py-2 text-[13px] leading-6 text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
-            style={{ fontSize: "13px" }}
+            className="app-scroll font-sans min-h-[40px] max-h-[220px] w-full resize-none overflow-y-auto bg-transparent px-1 py-2 text-[14px] leading-6 text-foreground placeholder:text-muted-foreground focus-visible:outline-none"
+            style={{ fontSize: "16px" }}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {

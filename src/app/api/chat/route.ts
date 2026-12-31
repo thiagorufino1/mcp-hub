@@ -1,3 +1,4 @@
+import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
 import { jsonSchema, stepCountIs, streamText, tool } from "ai";
 import type { ModelMessage } from "@ai-sdk/provider-utils";
 import type { ToolSet } from "ai";
@@ -96,6 +97,9 @@ type ExecutableTool = {
 };
 
 export async function POST(request: Request) {
+  const rejected = rejectUnsafeApiRequest(request);
+  if (rejected) return rejected;
+
   let rawBody: unknown;
 
   try {

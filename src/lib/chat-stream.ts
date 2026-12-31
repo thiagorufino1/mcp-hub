@@ -6,7 +6,8 @@ export function parseStreamChunks(
   const normalized = buffer.replace(/\r\n/g, "\n");
   const events: ChatStreamEvent[] = [];
 
-  if (normalized.includes("\n\n")) {
+  // Decide by the field names: the blank line that ends an SSE event may not have arrived yet.
+  if (/^(?:data|event|id|retry)?:/m.test(normalized)) {
     const chunks = normalized.split("\n\n");
     const nextBuffer = chunks.pop() ?? "";
 
