@@ -18,7 +18,7 @@ if (args.includes("--help") || args.includes("-h")) {
   mcp-hub - local web UI for MCP servers and LLM chat
 
   Usage:
-    npx @thiagorufino/mcp-hub [options]
+    npx @thiagorufino/mcp-playground [options]
 
   Options:
     --port <number>   Port to listen on (default: 3000, auto-increments if taken)
@@ -27,10 +27,10 @@ if (args.includes("--help") || args.includes("-h")) {
     -h, --help        Show this help message
 
   Examples:
-    npx @thiagorufino/mcp-hub
-    npx @thiagorufino/mcp-hub --port 4000
-    npx @thiagorufino/mcp-hub --host localhost --port 3000
-    npx @thiagorufino/mcp-hub --no-open
+    npx @thiagorufino/mcp-playground
+    npx @thiagorufino/mcp-playground --port 4000
+    npx @thiagorufino/mcp-playground --host localhost --port 3000
+    npx @thiagorufino/mcp-playground --no-open
 `);
   process.exit(0);
 }

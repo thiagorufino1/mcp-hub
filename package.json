@@ -1,5 +1,5 @@
 {
-  "name": "@thiagorufino/mcp-hub",
+  "name": "@thiagorufino/mcp-playground",
   "version": "2.0.0",
   "private": false,
   "description": "MCP Playground is a local web UI for testing LLMs and MCP servers: chat with your tools, approve each call, or inspect a server with no model.",
@@ -17,7 +17,7 @@
     "access": "public"
   },
   "bin": {
-    "mcp-hub": "bin/mcp-portal.mjs"
+    "mcp-playground": "bin/mcp-portal.mjs"
   },
   "files": [
     ".next/standalone",
@@ -42,7 +42,7 @@
     "mcp",
     "mcp-server",
     "mcp-client",
-    "mcp-hub",
+    "mcp-playground",
     "model-context-protocol",
     "ai",
     "llm",

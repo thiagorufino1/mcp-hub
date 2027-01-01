@@ -5,11 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.0.0] - Unreleased
+## [2.0.0] - 2027-01-01
 
-Major release: MCP Hub becomes MCP Playground, with a new interface, an MCP Inspector, tool approval and credentials kept out of the browser. The npm package keeps the name `@thiagorufino/mcp-hub`.
+Major release: MCP Hub becomes MCP Playground, with a new interface, an MCP Inspector, tool approval and credentials kept out of the browser. The npm package is now `@thiagorufino/mcp-playground`.
 
 ### Upgrading from 1.x
+- Run `npx @thiagorufino/mcp-playground`; `@thiagorufino/mcp-hub` gets no more releases
 - Requires Node.js 24.15 or later
 - Models and MCP servers saved in the browser by 1.x are deleted on the first start, because they held keys. Add them again
 - Keys and servers now live in the memory of the local server: stopping it forgets them. Export a backup to keep them

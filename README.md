@@ -4,8 +4,8 @@
 
 # MCP Playground
 
-[![npm version](https://img.shields.io/npm/v/@thiagorufino/mcp-hub?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-hub)
-[![npm downloads](https://img.shields.io/npm/d18m/@thiagorufino/mcp-hub?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-hub)
+[![npm version](https://img.shields.io/npm/v/@thiagorufino/mcp-playground?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-playground)
+[![npm downloads](https://img.shields.io/npm/d18m/@thiagorufino/mcp-playground?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-playground)
 [![CI](https://github.com/thiagorufino1/mcp-playground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thiagorufino1/mcp-playground/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A5%2024.15-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
@@ -13,10 +13,10 @@
 A local playground for MCP servers. Chat with an LLM that uses your tools, or run them directly in the MCP Inspector with no model at all. You decide which tools can run, and you see the arguments and results of each call.
 
 ```bash
-npx @thiagorufino/mcp-hub
+npx @thiagorufino/mcp-playground
 ```
 
-The npm package keeps the name `@thiagorufino/mcp-hub`.
+Versions before 2.0 were published as `@thiagorufino/mcp-hub`.
 
 ![MCP Playground: chat with tools and charts, tool approval, models, MCP servers, Inspector and usage](assets/demo.gif)
 
@@ -51,7 +51,7 @@ The npm package keeps the name `@thiagorufino/mcp-hub`.
 ## Quick Start
 
 ```bash
-npx @thiagorufino/mcp-hub
+npx @thiagorufino/mcp-playground
 ```
 
 Starts on `http://127.0.0.1:3000` by default and opens the browser with a link that carries the access token of that run (`#token=...`). If you open the address yourself, use the link printed in the terminal. If the port is already taken, the CLI picks the next free local port.
@@ -59,21 +59,21 @@ Starts on `http://127.0.0.1:3000` by default and opens the browser with a link t
 To update to the latest version:
 
 ```bash
-npx @thiagorufino/mcp-hub@latest
+npx @thiagorufino/mcp-playground@latest
 ```
 
 ```bash
 # Custom port
-npx @thiagorufino/mcp-hub --port 4010
+npx @thiagorufino/mcp-playground --port 4010
 
 # Bind explicitly to localhost without auto-opening the browser
-npx @thiagorufino/mcp-hub --host localhost --port 3000 --no-open
+npx @thiagorufino/mcp-playground --host localhost --port 3000 --no-open
 
 # IPv6 loopback is also allowed
-npx @thiagorufino/mcp-hub --host ::1
+npx @thiagorufino/mcp-playground --host ::1
 
 # Show all options
-npx @thiagorufino/mcp-hub --help
+npx @thiagorufino/mcp-playground --help
 ```
 
 Requires Node.js 24.15 or later.
@@ -209,7 +209,7 @@ npm run build:package
 
 - GitHub: https://github.com/thiagorufino1/mcp-playground
 - Issues: https://github.com/thiagorufino1/mcp-playground/issues
-- npm: https://www.npmjs.com/package/@thiagorufino/mcp-hub
+- npm: https://www.npmjs.com/package/@thiagorufino/mcp-playground
 
 ## License
 
