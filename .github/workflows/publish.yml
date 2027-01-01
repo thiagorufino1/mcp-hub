@@ -6,19 +6,28 @@ on:
       - "v*"
 
 jobs:
-  publish:
+  # Install, build and tests run other people's code, so this job holds no publishing credential.
+  build:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      # Actions are pinned by commit: a tag can be moved to other code.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - name: Verify the tagged commit is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           registry-url: https://registry.npmjs.org
+
+      - name: Use npm 10, the one the lockfile was made with
+        run: npm install -g npm@10.9.11
 
       - run: npm ci --legacy-peer-deps
 
@@ -34,6 +43,8 @@ jobs:
 
       - run: npm run pack:check
 
+      - run: npm audit --omit=dev --audit-level=high
+
       - name: Verify tag matches package version
         shell: bash
         run: |
@@ -43,6 +54,35 @@ jobs:
             exit 1
           fi
 
-      - run: npm publish --access public --provenance ./.npm-package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-package
+          path: .npm-package
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    # Required reviewers are set on this environment in the repository settings.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: npm-package
+          path: .npm-package
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Use npm 10, the one the lockfile was made with
+        run: npm install -g npm@10.9.11
+
+      - run: npm publish --access public --provenance --ignore-scripts ./.npm-package
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

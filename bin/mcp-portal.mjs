@@ -42,10 +42,12 @@ const requestedPort =
     : 3000;
 
 const hostFlagIndex = args.indexOf("--host");
-const requestedHost =
+const hostArgument =
   hostFlagIndex !== -1 && args[hostFlagIndex + 1]
     ? args[hostFlagIndex + 1]
     : "127.0.0.1";
+// "localhost" can mean ::1 for the browser and 127.0.0.1 for the server; another program could hold the other one.
+const requestedHost = hostArgument === "localhost" ? "127.0.0.1" : hostArgument;
 
 if (requestedPort === null) {
   console.error("Invalid --port value. Use integer between 1 and 65535.");
