@@ -57,7 +57,7 @@ test("records connection failures, keeps a bounded log and clears it", () => {
 
 test("routine health checks do not push tool calls out of the log", () => {
   recordMcpFailure("e", "tools/call", new Error("kept"));
-  for (let i = 0; i < 500; i += 1) recordMcpFailure("e", "tools/list", new Error("routine"));
+  for (let i = 0; i < 500; i += 1) recordMcpFailure("e", "tools/list", new Error("routine"), [], "check");
   const log = readMcpLog("e");
   assert.equal(log[0].method, "tools/call");
   assert.equal(log.filter((entry) => entry.method === "tools/list").length, 40);

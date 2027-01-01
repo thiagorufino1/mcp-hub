@@ -24,8 +24,11 @@ test("package manifest exposes verification scripts", () => {
 });
 
 test("dev and start servers bind to loopback only", () => {
-  assert.match(packageJson.scripts.dev, /--hostname 127\.0\.0\.1\b/);
-  assert.match(packageJson.scripts.start, /--hostname 127\.0\.0\.1\b/);
+  assert.equal(packageJson.scripts.dev, "node scripts/dev.mjs");
+  assert.equal(packageJson.scripts.start, "node scripts/dev.mjs start");
+  const runner = fs.readFileSync(path.join(process.cwd(), "scripts/dev.mjs"), "utf8");
+  assert.match(runner, /"--hostname", "127\.0\.0\.1"/);
+  assert.match(runner, /MCP_HUB_TOKEN: token/);
 });
 
 test("@lobehub/icons is declared as a dependency", () => {

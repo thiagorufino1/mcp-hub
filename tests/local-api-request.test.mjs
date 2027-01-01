@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { rejectUnsafeApiRequest } from "../src/lib/local-api-request.ts";
 
+const TOKEN = "a".repeat(43);
+process.env.MCP_HUB_TOKEN = TOKEN;
+
 function post(headers) {
   return new Request("http://127.0.0.1:3000/api/mcp/inspect", {
     method: "POST",
-    headers: { host: "127.0.0.1:3000", "content-type": "application/json", ...headers },
+    headers: { host: "127.0.0.1:3000", "content-type": "application/json", "x-mcp-hub-token": TOKEN, ...headers },
     body: "{}",
   });
 }
@@ -38,25 +41,18 @@ for (const [name, headers, status] of [
   });
 }
 
-function withToken(t, token) {
-  process.env.MCP_HUB_TOKEN = token;
-  t.after(() => delete process.env.MCP_HUB_TOKEN);
-}
-
-const TOKEN = "a".repeat(43);
-
-test("local API accepts the session token", (t) => {
-  withToken(t, TOKEN);
-  assert.equal(rejectUnsafeApiRequest(post({ "x-mcp-hub-token": TOKEN })), undefined);
-});
-
 for (const [name, headers] of [
-  ["a request without the session token", {}],
+  ["a request without the session token", { "x-mcp-hub-token": "" }],
   ["a wrong session token", { "x-mcp-hub-token": "b".repeat(43) }],
   ["a truncated session token", { "x-mcp-hub-token": TOKEN.slice(1) }],
 ]) {
-  test(`local API rejects ${name}`, (t) => {
-    withToken(t, TOKEN);
+  test(`local API rejects ${name}`, () => {
     assert.equal(rejectUnsafeApiRequest(post(headers))?.status, 401);
   });
 }
+
+test("local API answers nothing when the run has no token", (t) => {
+  delete process.env.MCP_HUB_TOKEN;
+  t.after(() => (process.env.MCP_HUB_TOKEN = TOKEN));
+  assert.equal(rejectUnsafeApiRequest(post({}))?.status, 401);
+});
