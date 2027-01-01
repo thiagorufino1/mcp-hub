@@ -13,6 +13,11 @@ import type { LLMConfig } from "@/types/llm-config";
 import { normalizeAzureBaseUrl } from "./azure-url.ts";
 
 export function getModel(config: LLMConfig): LanguageModel {
+  // Without a value the SDKs take one from the environment, and would send it to the address of this configuration.
+  const keys = config as { apiKey?: string; accessKeyId?: string; secretKey?: string };
+  if (config.provider === "bedrock" ? !keys.accessKeyId || !keys.secretKey : config.provider !== "ollama" && !keys.apiKey) {
+    throw new Error("Enter the key of this model.");
+  }
   switch (config.provider) {
     case "openai": {
       const openai = createOpenAI({ apiKey: config.apiKey });
@@ -32,10 +37,13 @@ export function getModel(config: LLMConfig): LanguageModel {
       return google(config.model);
     }
     case "bedrock": {
+      // The region becomes part of the host name the credentials are sent to.
+      if (!/^[a-z]{2}(-[a-z]+)+-\d{1,2}$/.test(config.region)) throw new Error("Enter a valid AWS region, such as us-east-1.");
       const bedrock = createAmazonBedrock({
         region: config.region,
         accessKeyId: config.accessKeyId,
         secretAccessKey: config.secretKey,
+        sessionToken: config.sessionToken || undefined,
       });
       return bedrock(config.modelId);
     }
@@ -44,7 +52,8 @@ export function getModel(config: LLMConfig): LanguageModel {
         baseURL: `${config.baseUrl.replace(/\/$/, "")}/v1`,
         apiKey: "ollama",
       });
-      return ollama(config.model);
+      // Chat Completions is what every Ollama version serves.
+      return ollama.chat(config.model);
     }
     case "anthropic": {
       const anthropic = createAnthropic({ apiKey: config.apiKey });

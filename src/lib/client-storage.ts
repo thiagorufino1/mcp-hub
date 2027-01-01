@@ -1,23 +1,32 @@
 "use client";
 
-export const SESSION_LLM_CONFIG_KEY = "mcp-hub-session-llm-config";
-export const SESSION_MCP_SERVER_KEY = "mcp-hub-session-mcp-servers";
+/** Earlier versions kept keys, headers and tokens in the browser. They are removed on sight. */
+const OLD_SECRET_KEYS = [
+  "mcp-hub-llm-config",
+  "mcp-hub-session-llm-config",
+  "mcp-hub-session-models",
+  "mcp-hub-session-mcp-servers",
+  "ai-chat-mcp-servers",
+  "mcp-hub-tool-policies",
+  "mcp-hub-dictation-ok",
+];
 
-function parseJson<T>(value: string | null): T | null {
-  if (!value) {
-    return null;
-  }
-
+export function forgetOldSecrets() {
   try {
-    return JSON.parse(value) as T;
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      for (const key of OLD_SECRET_KEYS) storage.removeItem(key);
+      for (const key of Object.keys(storage)) if (key.startsWith("mcp-hub-oauth-pending")) storage.removeItem(key);
+    }
+    document.cookie = "mcp-hub-configured=; max-age=0; path=/";
   } catch {
-    return null;
+    // Storage blocked: there is nothing to remove.
   }
 }
 
+/** Only choices, such as which model or servers are selected. */
 export function readSessionJson<T>(key: string): T | null {
   try {
-    return parseJson<T>(window.sessionStorage.getItem(key));
+    return JSON.parse(window.sessionStorage.getItem(key) ?? "null") as T | null;
   } catch {
     return null;
   }
@@ -28,36 +37,5 @@ export function writeSessionJson(key: string, value: unknown) {
     window.sessionStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Ignore storage failures.
-  }
-}
-
-export function removeSessionValue(key: string) {
-  try {
-    window.sessionStorage.removeItem(key);
-  } catch {
-    // Ignore storage failures.
-  }
-}
-
-export function migrateLocalJsonToSession<T>(
-  localKey: string,
-  sessionKey: string,
-): T | null {
-  try {
-    const sessionValue = parseJson<T>(window.sessionStorage.getItem(sessionKey));
-    if (sessionValue) {
-      return sessionValue;
-    }
-
-    const localValue = parseJson<T>(window.localStorage.getItem(localKey));
-    if (!localValue) {
-      return null;
-    }
-
-    window.sessionStorage.setItem(sessionKey, JSON.stringify(localValue));
-    window.localStorage.removeItem(localKey);
-    return localValue;
-  } catch {
-    return null;
   }
 }

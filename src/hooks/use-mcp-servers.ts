@@ -3,483 +3,133 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
-import { apiFetch } from "@/lib/api-client";
-import { migrateLocalJsonToSession, SESSION_MCP_SERVER_KEY, writeSessionJson } from "@/lib/client-storage";
-import {
-  clearPendingMcpOAuth,
-  readPendingMcpOAuth,
-  savePendingMcpOAuth,
-  waitForMcpOAuthCallback,
-} from "@/lib/mcp-oauth-browser";
-import type { PendingMcpOAuth } from "@/lib/mcp-oauth-browser";
-import type { McpInspectResponse, McpServerConfig } from "@/types/mcp";
+import { apiPost } from "@/lib/api-client";
+import { openOAuthWindow, waitForMcpOAuthCallback } from "@/lib/mcp-oauth-browser";
+import { MASK } from "@/lib/secrets";
+import type { ToolPolicies, ToolPolicy } from "@/lib/tool-policy";
+import type { McpServerConfig } from "@/types/mcp";
 
-const LEGACY_MCP_STORAGE_KEY = "ai-chat-mcp-servers";
-const MCP_REVALIDATION_INTERVAL_MS = 20000;
-const MCP_REVALIDATION_FOCUS_DEBOUNCE_MS = 1500;
-const MCP_REVALIDATION_ERROR_BACKOFF_MS = 45000;
+const CHECK_INTERVAL_MS = 20000;
 
-function isDeprecatedLocalTestServer(server: Partial<McpServerConfig>) {
-  const normalizedUrl = server.url?.trim().toLowerCase();
-  const normalizedName = server.name?.trim().toLowerCase();
+type Snapshot = { servers: McpServerConfig[]; policies: ToolPolicies };
 
-  return (
-    normalizedUrl === "http://localhost:3001/mcp" ||
-    normalizedUrl === "http://localhost:3002/mcp" ||
-    normalizedName === "server 3001" ||
-    normalizedName === "server 3002"
-  );
-}
-
-function normalizeStoredServer(server: Partial<McpServerConfig>): McpServerConfig | null {
-  if (!server.id || !server.name || !server.transport) {
-    return null;
-  }
-
-  return {
-    authMode: server.authMode ?? "none",
-    approvalMode: server.approvalMode ?? "never",
-    approvedToolNames: Array.isArray(server.approvedToolNames) ? server.approvedToolNames : [],
-    args: Array.isArray(server.args) ? server.args : [],
-    command: server.command,
-    connectionStatus: server.connectionStatus ?? "pending",
-    enabled: server.enabled ?? true,
-    description: server.description,
-    env: server.env ?? {},
-    errorMessage: server.errorMessage,
-    headers: server.headers ?? {},
-    id: server.id,
-    lastCheckedAt: server.lastCheckedAt,
-    name: server.name,
-    oauth: server.oauth,
-    tools: Array.isArray(server.tools) ? server.tools : [],
-    prompts: Array.isArray(server.prompts) ? server.prompts : [],
-    resources: Array.isArray(server.resources) ? server.resources : [],
-    transport: server.transport,
-    url: server.url,
-  };
-}
-
-/** MCP servers kept for the browser session: status checks, OAuth sign-in and persistence. */
+/** The MCP servers as the backend knows them, without their secrets, and the actions on them. */
 export function useMcpServers() {
   const { t } = useAppPreferences();
-  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [retestingServerIds, setRetestingServerIds] = useState<string[]>([]);
-  const [togglingServerIds, setTogglingServerIds] = useState<string[]>([]);
-  const hasRevalidatedStoredServersRef = useRef(false);
-  const isRevalidatingServersRef = useRef(false);
-  const nextAllowedRevalidationAtRef = useRef<Record<string, number>>({});
-  const focusRevalidationTimeoutRef = useRef<number | null>(null);
+  const [{ servers, policies }, setSnapshot] = useState<Snapshot>({ servers: [], policies: {} });
+  const [retestingServerIds, setRetesting] = useState<string[]>([]);
+  const [togglingServerIds, setToggling] = useState<string[]>([]);
+  const latest = useRef<McpServerConfig[]>([]);
 
   useEffect(() => {
-    try {
-      const parsed = migrateLocalJsonToSession<Array<Partial<McpServerConfig>>>(
-        LEGACY_MCP_STORAGE_KEY,
-        SESSION_MCP_SERVER_KEY,
-      );
-      if (Array.isArray(parsed)) {
-        setMcpServers(
-          parsed
-            .filter((server) => !isDeprecatedLocalTestServer(server))
-            .map(normalizeStoredServer)
-            .filter(Boolean) as McpServerConfig[],
-        );
-      }
-    } catch {
-      // Ignore corrupted server config.
-    }
+    latest.current = servers;
+  }, [servers]);
 
-    setIsHydrated(true);
+  const send = useCallback(async <Extra = object>(body: Record<string, unknown>) => {
+    const data = await apiPost<Snapshot & Extra>("/api/mcp/servers", body);
+    setSnapshot({ servers: data.servers, policies: data.policies });
+    return data;
   }, []);
 
-  useEffect(() => {
-    if (!isHydrated) return;
+  const track = useCallback(async (set: typeof setRetesting, id: string, action: () => Promise<unknown>) => {
+    set((current) => [...new Set([...current, id])]);
     try {
-      writeSessionJson(SESSION_MCP_SERVER_KEY, mcpServers);
+      await action();
     } catch {
-      // Quota exceeded — skip persistence silently.
-    }
-  }, [isHydrated, mcpServers]);
-
-  const inspectServer = useCallback(async (server: McpServerConfig) => {
-    const response = await apiFetch("/api/mcp/inspect", {
-      body: JSON.stringify({ server }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-
-    const payload = (await response.json()) as McpInspectResponse | { error?: string };
-
-    if (!("server" in payload)) {
-      const errorMessage = "error" in payload ? payload.error : undefined;
-      throw new Error(errorMessage ?? t("chat.mcpValidateFailed"));
-    }
-
-    return {
-      ok: response.ok && payload.server.connectionStatus === "connected",
-      server: payload.server,
-    };
-  }, [t]);
-
-  const revalidateServers = useCallback(async (
-    servers: McpServerConfig[],
-    options?: { silent?: boolean },
-  ) => {
-    const enabledServers = servers.filter((server) => server.enabled);
-
-    if (enabledServers.length === 0 || isRevalidatingServersRef.current) {
-      return servers;
-    }
-
-    isRevalidatingServersRef.current = true;
-    const serverIds = enabledServers.map((server) => server.id);
-    if (!options?.silent) {
-      setRetestingServerIds((current) => [...new Set([...current, ...serverIds])]);
-    }
-
-    try {
-      const results = await Promise.all(
-        enabledServers.map(async (server) => {
-          try {
-            return await inspectServer(server);
-          } catch {
-            return { ok: false, server: { ...server, connectionStatus: "error" as const, tools: [] } };
-          }
-        }),
-      );
-
-      const inspectedServers = results.map((result) => result.server);
-      const byId = new Map(inspectedServers.map((server) => [server.id, server]));
-
-      setMcpServers((current) =>
-        current.map((server) => byId.get(server.id) ?? server),
-      );
-
-      const nextAllowed = { ...nextAllowedRevalidationAtRef.current };
-      const now = Date.now();
-      for (const server of inspectedServers) {
-        nextAllowed[server.id] =
-          server.connectionStatus === "connected"
-            ? 0
-            : now + MCP_REVALIDATION_ERROR_BACKOFF_MS;
-      }
-      nextAllowedRevalidationAtRef.current = nextAllowed;
-
-      return inspectedServers;
+      // The server row shows the state the backend reports.
     } finally {
-      isRevalidatingServersRef.current = false;
-      if (!options?.silent) {
-        setRetestingServerIds((current) => current.filter((id) => !serverIds.includes(id)));
-      }
+      set((current) => current.filter((item) => item !== id));
     }
-  }, [inspectServer]);
+  }, []);
 
-  async function handleToggleServerEnabled(serverId: string) {
-    if (togglingServerIds.includes(serverId) || retestingServerIds.includes(serverId)) {
-      return;
+  const checkEnabled = useCallback(() => {
+    if (document.visibilityState === "hidden") return;
+    for (const server of latest.current) {
+      if (server.enabled) void send({ action: "check", id: server.id, source: "check" }).catch(() => undefined);
     }
-
-    const target = mcpServers.find((server) => server.id === serverId);
-    if (!target) {
-      return;
-    }
-
-    setTogglingServerIds((current) => [...new Set([...current, serverId])]);
-
-    if (target.enabled) {
-      setMcpServers((current) =>
-        current.map((server) =>
-          server.id === serverId
-            ? {
-              ...server,
-              enabled: false,
-            }
-            : server,
-        ),
-      );
-      setRetestingServerIds((current) => current.filter((id) => id !== serverId));
-      nextAllowedRevalidationAtRef.current = {
-        ...nextAllowedRevalidationAtRef.current,
-        [serverId]: 0,
-      };
-      setTogglingServerIds((current) => current.filter((id) => id !== serverId));
-      return;
-    }
-
-    const enabledServer = {
-      ...target,
-      connectionStatus: "pending" as const,
-      enabled: true,
-      errorMessage: undefined,
-      tools: [],
-    };
-
-    setMcpServers((current) =>
-      current.map((server) => (server.id === serverId ? enabledServer : server)),
-    );
-    setRetestingServerIds((current) => [...new Set([...current, serverId])]);
-
-    try {
-      const result = await inspectServer(enabledServer);
-      setMcpServers((current) =>
-        current.map((server) => (server.id === serverId ? result.server : server)),
-      );
-      nextAllowedRevalidationAtRef.current = {
-        ...nextAllowedRevalidationAtRef.current,
-        [serverId]:
-          result.server.connectionStatus === "connected"
-            ? 0
-            : Date.now() + MCP_REVALIDATION_ERROR_BACKOFF_MS,
-      };
-    } catch {
-      setMcpServers((current) =>
-        current.map((server) =>
-          server.id === serverId
-            ? {
-              ...enabledServer,
-              connectionStatus: "error",
-              errorMessage: t("chat.mcpValidateFailed"),
-            }
-            : server,
-        ),
-      );
-      nextAllowedRevalidationAtRef.current = {
-        ...nextAllowedRevalidationAtRef.current,
-        [serverId]: Date.now() + MCP_REVALIDATION_ERROR_BACKOFF_MS,
-      };
-    } finally {
-      setRetestingServerIds((current) => current.filter((id) => id !== serverId));
-      setTogglingServerIds((current) => current.filter((id) => id !== serverId));
-    }
-  }
-
-  function handleImportServers(servers: McpServerConfig[]) {
-    setMcpServers((current) => [...current, ...servers]);
-  }
-
-  async function handleSaveServer(server: McpServerConfig) {
-    const preparedServer =
-      server.authMode === "oauth" && !server.oauth?.accessToken
-        ? await completeMcpOAuth(server)
-        : server;
-
-    const result = await inspectServer(preparedServer);
-    if (!result.ok) {
-      throw new Error(result.server.errorMessage ?? t("chat.mcpConnectFailed"));
-    }
-    const inspectedServer = result.server;
-
-    setMcpServers((current) => {
-      const existingIndex = current.findIndex((item) => item.id === inspectedServer.id);
-      if (existingIndex === -1) {
-        return [...current, inspectedServer];
-      }
-
-      return current.map((item) => (item.id === inspectedServer.id ? inspectedServer : item));
-    });
-
-  }
-
-  async function completeMcpOAuth(server: McpServerConfig) {
-    if (server.transport === "stdio") {
-      return server;
-    }
-
-    const redirectUri = new URL("/oauth/callback", window.location.origin).toString();
-    const response = await apiFetch("/api/mcp/oauth/start", {
-      body: JSON.stringify({
-        clientName: server.oauth?.clientName?.trim() || "MCP Hub",
-        clientId: server.oauth?.clientId?.trim() || undefined,
-        clientUri: window.location.origin,
-        redirectUri,
-        resourceUrl: server.url ?? "",
-        scope: server.oauth?.scope?.trim() || undefined,
-      }),
-      headers: { "Content-Type": "application/json" },
-      method: "POST",
-    });
-
-    const payload = (await response.json()) as
-      | {
-          authorizationServerUrl: string;
-          authorizationUrl: string;
-          clientId: string;
-          clientSecret?: string;
-          codeVerifier: string;
-          redirectUri: string;
-          resourceUrl: string;
-          scope?: string;
-          state: string;
-          tokenEndpoint: string;
-        }
-      | { error?: string };
-
-    if (!response.ok || !("authorizationUrl" in payload)) {
-      throw new Error("error" in payload ? payload.error ?? t("chat.mcpConnectFailed") : t("chat.mcpConnectFailed"));
-    }
-
-    const pending: PendingMcpOAuth = {
-      authorizationServerUrl: payload.authorizationServerUrl,
-      clientId: payload.clientId,
-      clientName: server.oauth?.clientName?.trim() || "MCP Hub",
-      clientSecret: payload.clientSecret,
-      codeVerifier: payload.codeVerifier,
-      redirectUri: payload.redirectUri,
-      resourceUrl: payload.resourceUrl,
-      scope: payload.scope,
-      state: payload.state,
-      tokenEndpoint: payload.tokenEndpoint,
-    };
-
-    savePendingMcpOAuth(pending);
-
-    try {
-      const callback = await waitForMcpOAuthCallback(payload.state, payload.authorizationUrl);
-
-      if (callback.error) {
-        throw new Error(callback.errorDescription || callback.error);
-      }
-
-      if (!callback.code) {
-        throw new Error("OAuth callback missing authorization code.");
-      }
-
-      const stored = readPendingMcpOAuth(payload.state);
-      if (!stored) {
-        throw new Error("OAuth session expired.");
-      }
-
-      const exchangeResponse = await apiFetch("/api/mcp/oauth/exchange", {
-        body: JSON.stringify({
-          clientId: stored.clientId,
-          clientSecret: stored.clientSecret,
-          code: callback.code,
-          codeVerifier: stored.codeVerifier,
-          mcpUrl: server.url ?? "",
-          redirectUri: stored.redirectUri,
-          state: stored.state,
-          tokenEndpoint: stored.tokenEndpoint,
-        }),
-        headers: { "Content-Type": "application/json" },
-        method: "POST",
-      });
-
-      const exchangePayload = (await exchangeResponse.json()) as
-        | {
-            oauth: {
-              accessToken: string;
-              clientId: string;
-              clientSecret?: string;
-              expiresAt?: string;
-              redirectUri: string;
-              refreshToken?: string;
-              scope?: string;
-              tokenEndpoint: string;
-              tokenType?: string;
-            };
-          }
-        | { error?: string };
-
-      if (!exchangeResponse.ok || !("oauth" in exchangePayload)) {
-        throw new Error(
-          "error" in exchangePayload ? exchangePayload.error ?? t("chat.mcpConnectFailed") : t("chat.mcpConnectFailed"),
-        );
-      }
-
-      return {
-        ...server,
-        oauth: {
-          ...server.oauth,
-          ...exchangePayload.oauth,
-        },
-      };
-    } finally {
-      clearPendingMcpOAuth(payload.state);
-    }
-  }
-
-  async function handleRetestServer(serverId: string) {
-    const target = mcpServers.find((server) => server.id === serverId);
-    if (!target) return;
-
-    await revalidateServers([target]);
-  }
+  }, [send]);
 
   useEffect(() => {
-    const enabledServers = mcpServers.filter((server) => server.enabled);
-    if (!isHydrated || hasRevalidatedStoredServersRef.current || enabledServers.length === 0) {
-      return;
-    }
-
-    hasRevalidatedStoredServersRef.current = true;
-    void revalidateServers(enabledServers);
-  }, [isHydrated, mcpServers, revalidateServers]);
-
-  useEffect(() => {
-    if (!isHydrated || mcpServers.length === 0) {
-      return;
-    }
-
-    const intervalId = window.setInterval(() => {
-      const now = Date.now();
-      const dueServers = mcpServers.filter(
-        (server) => server.enabled && now >= (nextAllowedRevalidationAtRef.current[server.id] ?? 0),
-      );
-      if (dueServers.length === 0) {
-        return;
-      }
-      void revalidateServers(dueServers);
-    }, MCP_REVALIDATION_INTERVAL_MS);
-
-    const handleFocus = () => {
-      if (document.visibilityState === "hidden") {
-        return;
-      }
-
-      if (focusRevalidationTimeoutRef.current) {
-        window.clearTimeout(focusRevalidationTimeoutRef.current);
-      }
-
-      focusRevalidationTimeoutRef.current = window.setTimeout(() => {
-        const now = Date.now();
-        const dueServers = mcpServers.filter(
-          (server) => server.enabled && now >= (nextAllowedRevalidationAtRef.current[server.id] ?? 0),
-        );
-        if (dueServers.length === 0) {
-          return;
-        }
-
-        void revalidateServers(dueServers);
-      }, MCP_REVALIDATION_FOCUS_DEBOUNCE_MS);
-    };
-
-    window.addEventListener("focus", handleFocus);
-    document.addEventListener("visibilitychange", handleFocus);
-
+    send({ action: "list" }).catch(() => undefined);
+    const interval = window.setInterval(checkEnabled, CHECK_INTERVAL_MS);
+    window.addEventListener("focus", checkEnabled);
     return () => {
-      window.clearInterval(intervalId);
-      if (focusRevalidationTimeoutRef.current) {
-        window.clearTimeout(focusRevalidationTimeoutRef.current);
-      }
-      window.removeEventListener("focus", handleFocus);
-      document.removeEventListener("visibilitychange", handleFocus);
+      window.clearInterval(interval);
+      window.removeEventListener("focus", checkEnabled);
     };
-  }, [isHydrated, mcpServers, revalidateServers]);
+  }, [checkEnabled, send]);
 
-  function handleRemoveServer(serverId: string) {
-    setMcpServers((current) => current.filter((server) => server.id !== serverId));
+  /** Signs in at the server's authorization server. The code and the tokens stay in the backend. */
+  async function signIn(server: McpServerConfig) {
+    const popup = openOAuthWindow();
+    const { authorizationUrl, state } = await apiPost<{ authorizationUrl: string; state: string }>("/api/mcp/oauth/start", {
+      clientName: server.oauth?.clientName?.trim() || "MCP Playground",
+      clientId: server.oauth?.clientId?.trim() || undefined,
+      clientUri: window.location.origin,
+      redirectUri: new URL("/oauth/callback", window.location.origin).toString(),
+      resourceUrl: server.url ?? "",
+      scope: server.oauth?.scope?.trim() || undefined,
+    }).catch((error) => {
+      popup?.close();
+      throw error;
+    });
+    const callback = await waitForMcpOAuthCallback(state, authorizationUrl, { popup });
+    if (callback.error) throw new Error(callback.errorDescription || callback.error);
+    if (!callback.code) throw new Error("OAuth callback missing authorization code.");
+    await apiPost("/api/mcp/oauth/exchange", { code: callback.code, state, iss: callback.iss });
+    return state;
+  }
+
+  async function reauthorize(id: string) {
+    const server = latest.current.find((item) => item.id === id);
+    if (!server) return;
+    await track(setRetesting, id, async () => {
+      const oauthState = await signIn(server);
+      // The sign-in waits on the person, who may have turned the server off, removed it or changed it meanwhile.
+      const current = latest.current.find((item) => item.id === id);
+      if (!current?.enabled || current.url !== server.url) return;
+      await send({ action: "save", server: current, oauthState });
+    });
   }
 
   return {
-    mcpServers,
+    mcpServers: servers,
+    policies,
     retestingServerIds,
     togglingServerIds,
-    revalidateServers,
-    handleImportServers,
-    handleRemoveServer,
-    handleRetestServer,
-    handleSaveServer,
-    handleToggleServerEnabled,
+    /** Opens the authorization window again for a server whose sign-in expired. Needs a click. */
+    reauthorize,
+    handleRetestServer: async (id: string) => {
+      // Already known to be expired: sign in right away, while the click still allows a window.
+      if (latest.current.find((server) => server.id === id)?.needsAuth) return reauthorize(id);
+      let expired = false;
+      await track(setRetesting, id, async () => {
+        const data = await send({ action: "check", id, source: "test" });
+        expired = Boolean(data.servers.find((server) => server.id === id)?.needsAuth);
+      });
+      if (expired) await reauthorize(id);
+    },
+    handleToggleServerEnabled: (id: string) =>
+      track(setToggling, id, () => send({ action: "enable", id, enabled: !latest.current.find((s) => s.id === id)?.enabled })),
+    handleRemoveServer: (id: string) => send({ action: "remove", id }),
+    refresh: () => send({ action: "list" }),
+    importConfig: (text: string) => send<{ imported: string[]; unexpanded: string[] }>({ action: "import", text }),
+    setPolicy: (serverId: string, tool: string | string[], change: { policy?: ToolPolicy; enabled?: boolean; fingerprint?: string }) =>
+      send({ action: "policy", id: serverId, tool, ...change }),
+    handleSaveServer: async (server: McpServerConfig) => {
+      const before = latest.current.find((item) => item.id === server.id);
+      const signedIn =
+        server.oauth?.accessToken === MASK &&
+        before?.url === server.url &&
+        (before?.oauth?.scope ?? "") === (server.oauth?.scope ?? "") &&
+        (before?.oauth?.clientId ?? "") === (server.oauth?.clientId ?? "");
+      // Nothing is contacted for a server that is off; it asks for the sign-in once turned on.
+      const oauthState = server.enabled && server.authMode === "oauth" && server.transport !== "stdio" && !signedIn ? await signIn(server) : undefined;
+      try {
+        await send({ action: "save", server, oauthState });
+      } catch (error) {
+        throw new Error(error instanceof Error ? error.message : t("chat.mcpConnectFailed"));
+      }
+    },
   };
 }

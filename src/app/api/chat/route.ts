@@ -1,14 +1,22 @@
-import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
-import { jsonSchema, isStepCount, streamText, tool } from "ai";
-import type { ModelMessage } from "ai";
-import type { ToolSet } from "ai";
+import { randomBytes } from "node:crypto";
+
+import {
+  convertToModelMessages,
+  createUIMessageStreamResponse,
+  isStepCount,
+  jsonSchema,
+  streamText,
+  tool,
+  toUIMessageStream,
+  type ToolSet,
+  type UIMessage,
+} from "ai";
 import { z } from "zod";
 
 import { getModel } from "@/lib/ai-provider";
-import { getApprovedTools } from "@/lib/mcp-authorization";
+import { fail, readRequest } from "@/lib/api-route";
+import { prepareAttachments } from "@/lib/attachments";
 import {
-  McpServerSchema,
-  buildInstructions,
   buildToolConversationContent,
   extractErrorMessage,
   extractToolResultText,
@@ -16,404 +24,182 @@ import {
   resultIndicatesError,
   truncate,
 } from "@/lib/chat-tools";
-import { toolFunctionName } from "@/lib/tool-policy";
+import { CHART_INSTRUCTION, tableHint, trimOldCharts, wantsChart } from "@/lib/chart-reply";
 import { executeMcpTool } from "@/lib/mcp-client";
-import type { ChatStreamEvent, Message, TokenUsage } from "@/types/chat";
-import type { AppLocale } from "@/lib/i18n";
-import type { LLMConfig } from "@/types/llm-config";
+import { redactSecrets } from "@/lib/redact";
+import { trimHistory } from "@/lib/history";
+import { slimToolOutputs } from "@/lib/tool-outputs";
+import { allServers, askedApprovals, getModel as findModel, listPolicies, setToolPolicy, stillRunnable, toolBinding, toolDecision, usedApprovals } from "@/lib/store";
+import { buildInstructions } from "@/lib/system-prompt";
+import { alwaysAllowedCalls, claimApprovals, toolFingerprint, toolFunctionName, withoutDisabledTools } from "@/lib/tool-policy";
 import type { McpServerConfig } from "@/types/mcp";
 
-const ChatRequestBodySchema = z.object({
-  customPrompt: z.string().max(8000).optional(),
-  locale: z.enum(["pt-BR", "en"]).optional().default("en"),
-  message: z.string().optional(),
-  messages: z
-    .array(
-      z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().max(12000),
-      }),
-    )
-    .max(100)
-    .optional(),
-  mcpServers: z.array(McpServerSchema).max(40).optional(),
-  requestId: z.string().min(1).max(120).optional(),
-  llmConfig: z.object({ provider: z.string() }).passthrough().optional(),
+// New on every run: an approval signed by a previous process is not accepted.
+const approvalSecret = randomBytes(32).toString("hex");
+
+const BodySchema = z.object({
+  customPrompt: z.string().max(100_000).optional(),
+  // The language of the app, which picks the language of the default prompt.
+  locale: z.enum(["en", "pt-BR"]).optional().default("en"),
+  // Only ids: which model and servers, never their configuration, keys or policies.
+  modelId: z.string().max(80),
+  serverIds: z.array(z.string().max(80)).max(40).optional().default([]),
+  messages: z.array(z.object({ role: z.enum(["user", "assistant"]) }).passthrough()).min(1).max(2000),
 });
 
-type ChatRequestBody = z.infer<typeof ChatRequestBodySchema>;
-
-type ExecutableTool = {
-  displayName: string;
-  functionName: string;
-  server: McpServerConfig;
-  toolDescription?: string;
-  inputSchema: {
-    type: "object";
-    properties?: Record<string, object>;
-    required?: string[];
-  };
+// Why an approved call did not run, in the language of the app.
+const REFUSED = {
+  en: {
+    unreachable: "The tool did not run: its MCP server did not answer, or the tool was turned off. Check the server and ask again.",
+    stale: "This approval was already used, or the MCP server changed since it was asked. Ask again.",
+  },
+  "pt-BR": {
+    unreachable: "A ferramenta não foi executada: o servidor MCP não respondeu ou a ferramenta foi desativada. Verifique o servidor e peça de novo.",
+    stale: "Essa aprovação já foi usada ou o servidor MCP mudou depois do pedido. Peça de novo.",
+  },
 };
 
 export async function POST(request: Request) {
-  const rejected = rejectUnsafeApiRequest(request);
-  if (rejected) return rejected;
+  const { data, response } = await readRequest(request, BodySchema);
+  if (response) return response;
 
-  let rawBody: unknown;
+  const model = findModel(data.modelId);
+  if (!model) return fail("This model is no longer configured. Add it again.", 409);
+  const messages = data.messages as unknown as UIMessage[];
 
   try {
-    rawBody = await request.json();
-  } catch {
-    return streamSingleEvent(
-      { type: "error", message: "Request body must be valid JSON." },
-      400,
-    );
-  }
+    // Disabled tools leave here, so they are neither offered, named in the instructions nor executed.
+    const servers = withoutDisabledTools(await resolveLiveMcpServers(data.serverIds), listPolicies());
+    // Filled once the approvals are claimed, and read by a tool when it actually runs.
+    const always = new Set<string>();
+    const { tools, toolApproval, bindings } = buildTools(servers, always);
+    const startedAt = Date.now();
+    const runId = crypto.randomUUID();
+    let step = 0;
+    let started = false;
 
-  const parsed = ChatRequestBodySchema.safeParse(rawBody);
-  if (!parsed.success) {
-    return streamSingleEvent(
-      {
-        type: "error",
-        message: parsed.error.issues[0]?.message ?? "Validation error.",
-      },
-      400,
-    );
-  }
+    const history = trimHistory(slimToolOutputs(trimOldCharts(messages)));
+    const modelMessages = await convertToModelMessages(await prepareAttachments(history.messages, model.config.provider), {
+      tools,
+      ignoreIncompleteToolCalls: true,
+    });
+    // Right before the call that would run the approved tools, on the very messages it receives.
+    let unreachable = false;
+    const unchanged = (approvalId: string, name: string) => {
+      if (!bindings[name]) unreachable = true;
+      return Boolean(bindings[name]) && askedApprovals().get(approvalId) === bindings[name];
+    };
+    if (!claimApprovals(modelMessages, usedApprovals(), unchanged)) {
+      return fail(REFUSED[data.locale][unreachable ? "unreachable" : "stale"], 409);
+    }
+    for (const id of alwaysAllowedCalls(modelMessages)) always.add(id);
 
-  const body = parsed.data as ChatRequestBody;
+    const result = streamText({
+      model: getModel(model.config),
+      // The chart and table formats are only explained to a conversation that is about one.
+      instructions: [buildInstructions(data.customPrompt, data.locale), wantsChart(messages) && CHART_INSTRUCTION, tableHint(messages), history.dropped && "Earlier messages of this conversation were left out to fit."]
+        .filter(Boolean)
+        .join("\n\n"),
+      messages: modelMessages,
+      tools,
+      toolApproval,
+      experimental_toolApprovalSecret: approvalSecret,
+      stopWhen: isStepCount(6),
+      abortSignal: request.signal,
+    });
 
-  if (!body.llmConfig) {
-    return streamMockResponse(body);
-  }
-
-  return streamWithAISDK(body);
-}
-
-async function streamWithAISDK(body: ChatRequestBody) {
-  const userPrompt = body.message?.trim();
-
-  if (!userPrompt) {
-    return streamSingleEvent(
-      { type: "error", message: "Message cannot be empty." },
-      400,
-    );
-  }
-
-  const encoder = new TextEncoder();
-  const assistantId = `assistant-${crypto.randomUUID()}`;
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      function enqueue(event: ChatStreamEvent) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-      }
-
-      try {
-        enqueue({ type: "message_start", id: assistantId, requestId: body.requestId });
-
-        let hasText = false;
-        let finalUsage: TokenUsage | undefined;
-        const resolvedServers = await resolveLiveMcpServers(body.mcpServers ?? []);
-
-        const result = streamText({
-          model: getModel(body.llmConfig as LLMConfig),
-          ...buildConversation(
-            userPrompt,
-            body.customPrompt,
-            body.messages ?? [],
-            resolvedServers,
-          ),
-          stopWhen: isStepCount(6),
-          toolChoice: "auto",
-          tools: buildAiSdkTools(resolvedServers, body.requestId, enqueue),
-        });
-
-        for await (const part of result.stream) {
-          switch (part.type) {
-            case "text-delta":
-              if (!part.text) break;
-              hasText = true;
-              enqueue({
-                type: "message_delta",
-                id: assistantId,
-                requestId: body.requestId,
-                delta: part.text,
-              });
-              break;
-            case "finish":
-              finalUsage = mapUsage(part.totalUsage);
-              break;
-            case "error":
-              enqueue({
-                type: "error",
-                message: extractErrorMessage(part.error),
-              });
-              controller.close();
-              return;
+    return createUIMessageStreamResponse({
+      stream: toUIMessageStream({
+        stream: result.stream,
+        tools,
+        onError: (error) => redactSecrets(describeError(error), model.config),
+        // Usage goes out step by step, so a reply stopped halfway keeps the calls that finished.
+        messageMetadata: ({ part }) => {
+          if (part.type === "tool-approval-request") askedApprovals().set(part.approvalId, bindings[part.toolCall.toolName]);
+          if (part.type === "start") return { runs: { [runId]: { at: startedAt, model: model.name } } };
+          if (!started && (part.type === "text-delta" || part.type === "reasoning-delta" || part.type === "tool-input-start" || part.type === "tool-call")) {
+            started = true;
+            return { runs: { [runId]: { firstTokenMs: Date.now() - startedAt } } };
           }
-        }
-
-        if (!hasText) {
-          enqueue({
-            type: "error",
-            message: "LLM returned no text content after tool cycles.",
-          });
-          controller.close();
-          return;
-        }
-
-        enqueue({
-          type: "message_end",
-          id: assistantId,
-          requestId: body.requestId,
-          usage: finalUsage ?? mapUsage(await result.usage),
-        });
-      } catch (error) {
-        enqueue({
-          type: "error",
-          message: extractErrorMessage(error),
-        });
-      } finally {
-        controller.close();
-      }
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
-}
-
-function buildConversation(
-  userPrompt: string,
-  customPrompt: string | undefined,
-  messages: Array<Pick<Message, "content" | "role">>,
-  mcpServers: McpServerConfig[],
-): { instructions: string; messages: ModelMessage[] } {
-  const instructions = buildInstructions(customPrompt, mcpServers);
-
-  const history: ModelMessage[] = messages
-    .filter((message) => message.role === "user" || message.role === "assistant")
-    .map((message) => ({
-      role: message.role as "user" | "assistant",
-      content: message.content,
-    }));
-
-  if (
-    history.length === 0 ||
-    history[history.length - 1]?.role !== "user" ||
-    (history[history.length - 1] as { role: string; content: unknown }).content !== userPrompt
-  ) {
-    history.push({ role: "user", content: userPrompt });
-  }
-
-  return { instructions, messages: history };
-}
-
-function buildAiSdkTools(
-  mcpServers: McpServerConfig[],
-  requestId: string | undefined,
-  emitEvent: (event: ChatStreamEvent) => void,
-): ToolSet {
-  const contextualServers = mcpServers.filter((server) => server.connectionStatus === "connected");
-  const executableTools = buildExecutableTools(contextualServers);
-
-  return Object.fromEntries(
-    executableTools.map((executableTool) => [
-      executableTool.functionName,
-      tool({
-        description: [
-          `MCP tool ${executableTool.displayName} on server ${executableTool.server.name}.`,
-          executableTool.toolDescription,
-        ]
-          .filter(Boolean)
-          .join(" "),
-        inputSchema: jsonSchema(
-          executableTool.inputSchema as Parameters<typeof jsonSchema>[0],
-        ),
-        execute: async (input) => {
-          const toolEventId = `tool-${crypto.randomUUID()}`;
-          const args =
-            input && typeof input === "object" && !Array.isArray(input)
-              ? (input as Record<string, unknown>)
-              : {};
-          const argsText = JSON.stringify(args);
-
-          emitEvent({
-            type: "tool_start",
-            id: toolEventId,
-            requestId,
-            tool: executableTool.displayName,
-            title: `Running ${executableTool.displayName}`,
-            argsText,
-            reason: `Server ${executableTool.server.name}. Args: ${truncate(argsText || "{}", 180)}`,
-          });
-
-          try {
-            const mcpResult = await executeMcpTool(
-              executableTool.server,
-              executableTool.displayName,
-              args,
-            );
-            const resultText = extractToolResultText(mcpResult);
-            const status = resultIndicatesError(mcpResult) ? "error" : "success";
-
-            emitEvent({
-              type: "tool_end",
-              id: toolEventId,
-              requestId,
-              status,
-              summary: truncate(resultText, 15000),
-            });
-
-            return buildToolConversationContent(mcpResult);
-          } catch (error) {
-            const errorMessage = extractErrorMessage(error);
-
-            emitEvent({
-              type: "tool_end",
-              id: toolEventId,
-              requestId,
-              status: "error",
-              summary: truncate(errorMessage, 2000),
-            });
-
-            return `Tool ${executableTool.displayName} failed: ${errorMessage}`;
+          if (part.type === "finish-step") {
+            const { inputTokens, outputTokens, totalTokens } = part.usage;
+            return { runs: { [runId]: { steps: { [step++]: { inputTokens, outputTokens, totalTokens } } } } };
           }
+          if (part.type === "finish") return { runs: { [runId]: { finished: true, durationMs: Date.now() - startedAt } } };
+          return undefined;
         },
       }),
-    ]),
-  );
-}
-
-function mapUsage(usage: {
-  inputTokens?: number;
-  outputTokens?: number;
-  totalTokens?: number;
-} | null | undefined): TokenUsage | undefined {
-  if (!usage) return undefined;
-
-  const mapped = {
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    totalTokens: usage.totalTokens,
-  };
-
-  return Object.values(mapped).some((value) => typeof value === "number") ? mapped : undefined;
-}
-
-function streamMockResponse(body: ChatRequestBody) {
-  const { locale = "en", message, mcpServers = [], requestId } = body;
-  const encoder = new TextEncoder();
-  const assistantId = `assistant-${Date.now()}`;
-  const userPrompt = message?.trim() || "Empty message";
-  const preferredServer = mcpServers[0];
-
-  const responseText = buildMockResponseText(locale, userPrompt, preferredServer);
-
-  const stream = new ReadableStream({
-    async start(controller) {
-      function enqueue(event: ChatStreamEvent) {
-        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
-      }
-
-      enqueue({ type: "message_start", id: assistantId, requestId });
-      await sleep(300);
-
-      for (const chunk of chunkText(responseText, 28)) {
-        enqueue({ type: "message_delta", id: assistantId, requestId, delta: chunk });
-        await sleep(60);
-      }
-
-      enqueue({ type: "message_end", id: assistantId, requestId });
-      controller.close();
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
-}
-
-function buildMockResponseText(
-  locale: AppLocale,
-  userPrompt: string,
-  preferredServer?: Pick<McpServerConfig, "name" | "tools">,
-) {
-  if (locale === "pt-BR") {
-    return [
-      "### Modo Demo Ativo",
-      "",
-      `Sua mensagem: **\"${userPrompt}\"**`,
-      "",
-      preferredServer
-        ? `O servidor MCP **${preferredServer.name}** está conectado com **${preferredServer.tools.length}** ferramentas disponíveis.`
-        : "Nenhum servidor MCP conectado ainda.",
-      "",
-      "---",
-      "Para habilitar respostas reais de IA, adicione um provedor LLM na barra lateral de configurações.",
-    ].join("\n");
+    });
+  } catch (error) {
+    return fail(redactSecrets(describeError(error), model.config), 500);
   }
-
-  return [
-    "### Demo Mode Active",
-    "",
-    `Your message: **\"${userPrompt}\"**`,
-    "",
-    preferredServer
-      ? `MCP server **${preferredServer.name}** is connected with **${preferredServer.tools.length}** available tools.`
-      : "No MCP server connected yet.",
-    "",
-    "---",
-    "To enable real AI responses, add an LLM provider in the settings sidebar.",
-  ].join("\n");
 }
 
-function streamSingleEvent(event: ChatStreamEvent, status = 200) {
-  return new Response(`data: ${JSON.stringify(event)}\n\n`, {
-    status,
-    headers: {
-      "Content-Type": "text/event-stream",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-    },
-  });
+function describeError(error: unknown) {
+  const message = extractErrorMessage(error);
+  // What the SDK says when an approved tool was turned off while it waited.
+  return /tool result is missing/i.test(message)
+    ? "A tool was turned off while it was waiting for approval. Ask again in a new chat."
+    : message;
 }
 
-function buildExecutableTools(mcpServers: McpServerConfig[]): ExecutableTool[] {
-  return mcpServers.flatMap((server) =>
-    getApprovedTools(server).map((toolDefinition) => ({
-      displayName: toolDefinition.name,
-      functionName: toolFunctionName(server.id, toolDefinition.name),
-      inputSchema:
-        toolDefinition.inputSchema ?? {
-          type: "object" as const,
-          properties: {},
-          required: [],
+/** `$schema` says which dialect the schema is written in, which the model has no use for. */
+function modelSchema(schema: unknown) {
+  if (!schema || typeof schema !== "object") return { type: "object", properties: {} };
+  const rest = { ...(schema as Record<string, unknown>) };
+  delete rest.$schema;
+  return rest;
+}
+
+function buildTools(servers: McpServerConfig[], always: Set<string>) {
+  const tools: ToolSet = {};
+  const toolApproval: Record<string, "user-approval" | "not-applicable"> = {};
+  // Where each call would go and what the tool says it does. An approval only holds while this is the same.
+  const bindings: Record<string, string> = {};
+
+  for (const server of servers) {
+    for (const definition of server.tools) {
+      const decision = toolDecision(server.id, definition.name);
+      if (decision === "disabled") continue;
+
+      const name = toolFunctionName(server, definition.name, allServers());
+      // A server that lists a name twice: the first one is the one the rules were given to.
+      if (tools[name]) continue;
+      const binding = toolBinding(server, definition);
+      bindings[name] = binding;
+      toolApproval[name] = decision === "allow" ? "not-applicable" : "user-approval";
+      tools[name] = tool({
+        // The function name already carries the server and the tool, so only the server's label is added.
+        description: [`[${server.name}]`, definition.description].filter(Boolean).join(" "),
+        inputSchema: jsonSchema(modelSchema(definition.inputSchema) as Parameters<typeof jsonSchema>[0]),
+        execute: async (input, { abortSignal, toolCallId }) => {
+          const startedAt = Date.now();
+          const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+          try {
+            const current = stillRunnable(server.id, definition.name, binding, decision === "allow");
+            if (!current) throw new Error("The server or the permission changed during this reply, so it did not run. Ask again.");
+            // Only here: the approval was verified and the tool is still there, on and the same. A refused one saves nothing.
+            if (always.has(toolCallId)) setToolPolicy(server.id, definition.name, { policy: "allow", fingerprint: toolFingerprint(definition) });
+            const result = await executeMcpTool(current, definition.name, args, "chat", abortSignal);
+            return {
+              text: truncate(extractToolResultText(result), 100_000),
+              forModel: buildToolConversationContent(result),
+              isError: resultIndicatesError(result),
+              durationMs: Date.now() - startedAt,
+              raw: JSON.stringify(result).length > 500_000 ? { note: "Result too large to show whole." } : result,
+            };
+          } catch (error) {
+            const text = extractErrorMessage(error);
+            return { text, forModel: `Tool ${definition.name} failed: ${text}`, isError: true, durationMs: Date.now() - startedAt };
+          }
         },
-      server,
-      toolDescription: toolDefinition.description,
-    })),
-  );
-}
-
-function chunkText(content: string, size: number) {
-  const chunks: string[] = [];
-  for (let index = 0; index < content.length; index += size) {
-    chunks.push(content.slice(index, index + size));
+        toModelOutput: ({ output }) => {
+          const value = (output as { forModel: string }).forModel;
+          return { type: "text", value };
+        },
+      });
+    }
   }
-  return chunks;
-}
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return { tools, toolApproval, bindings };
 }

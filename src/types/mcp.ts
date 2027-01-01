@@ -2,8 +2,6 @@ export type McpTransport = "stdio" | "sse" | "streamable-http";
 
 export type McpConnectionStatus = "pending" | "connected" | "error";
 
-export type McpApprovalMode = "always" | "never" | "selected";
-
 export type McpAuthMode = "none" | "oauth";
 
 export type McpOAuthConfig = {
@@ -13,8 +11,12 @@ export type McpOAuthConfig = {
   clientName?: string;
   clientSecret?: string;
   expiresAt?: string;
+  /** When the person last signed in. A renewed token keeps it; another sign-in changes it. */
+  grantedAt?: number;
   refreshToken?: string;
   redirectUri?: string;
+  /** What the token was asked for (RFC 8707), sent again when it is renewed. */
+  resource?: string;
   resourceUrl?: string;
   scope?: string;
   tokenEndpoint?: string;
@@ -26,6 +28,7 @@ export type McpDiscoveredTool = {
   description?: string;
   readOnly?: boolean;
   isDestructive?: boolean;
+  outputSchema?: unknown;
   inputSchema?: {
     type: "object";
     properties?: Record<string, object>;
@@ -63,9 +66,9 @@ export type McpServerConfig = {
   resources?: McpDiscoveredResource[];
   connectionStatus: McpConnectionStatus;
   errorMessage?: string;
+  /** The authorization was refused and could not be renewed: the user has to sign in again. */
+  needsAuth?: boolean;
   lastCheckedAt?: string;
-  approvalMode: McpApprovalMode;
-  approvedToolNames: string[];
 };
 
 export type McpInspectResponse = {

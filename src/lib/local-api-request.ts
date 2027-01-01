@@ -4,10 +4,13 @@ import { API_TOKEN_HEADER } from "./api-client.ts";
 
 const LOOPBACK_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i;
 
-/** Set by the CLI for each run. Without it (`npm run dev`) no token is required. */
+/** Room for a conversation with its attachments, and not much more. */
+const MAX_BODY_BYTES = 45 * 1024 * 1024;
+
+/** Set for each run by the CLI and by `npm run dev`. Without one, nothing is answered. */
 function hasSessionToken(request: Request) {
   const expected = process.env.MCP_HUB_TOKEN;
-  if (!expected) return true;
+  if (!expected) return false;
 
   const received = Buffer.from(request.headers.get(API_TOKEN_HEADER) ?? "");
   const wanted = Buffer.from(expected);
@@ -37,9 +40,13 @@ export function rejectUnsafeApiRequest(request: Request): Response | undefined {
 
   if (!hasSessionToken(request)) {
     return Response.json(
-      { error: "Open MCP Hub using the link printed in the terminal." },
+      { error: "Open MCP Playground using the link printed in the terminal." },
       { status: 401 },
     );
+  }
+
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) {
+    return Response.json({ error: "The request is too large." }, { status: 413 });
   }
 
   return undefined;

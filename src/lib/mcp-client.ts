@@ -1,26 +1,29 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-import { isToolExecutionAllowed } from "@/lib/mcp-authorization";
-import { listAllPages, promptToText, resourceToText } from "@/lib/mcp-content";
-import { recordMcpFailure, tapTransport } from "@/lib/mcp-log";
-import { isOAuthTokenExpired, refreshMcpOAuthToken } from "@/lib/mcp-oauth";
+import { listAllPages, promptToText, resourceToText } from "./mcp-content.ts";
+import { createMcpFetch } from "./mcp-fetch.ts";
+import { recordMcpFailure, tapTransport, type McpLogSource } from "./mcp-log.ts";
+import { isOAuthTokenExpired, refreshMcpOAuthToken } from "./mcp-oauth.ts";
+import { connectionIdentity, secretsInTarget } from "./secrets.ts";
+import { getServer, toolDecision } from "./store.ts";
 import type {
   McpDiscoveredTool,
   McpInspectResponse,
+  McpOAuthConfig,
   McpServerConfig,
-  McpTransport,
 } from "@/types/mcp";
 
-type MutableMcpServer = Omit<McpServerConfig, "tools" | "connectionStatus"> & {
-  tools?: McpDiscoveredTool[];
-  connectionStatus?: McpServerConfig["connectionStatus"];
-};
+/** A first `npx` or `uvx` run downloads the server before it can answer. */
+const STDIO_CONNECT_TIMEOUT_MS = 180_000;
+const STDERR_KEPT = 1500;
 
 function parseCommand(command: string, args: string[]) {
   const trimmed = command.trim();
@@ -47,7 +50,12 @@ function buildHeaders(server: McpServerConfig) {
   return Object.keys(headers).length > 0 ? headers : undefined;
 }
 
-function isAuthFailure(error: unknown) {
+/** Headers, a token or a key in the address: none of them may cross a network in clear text. */
+function carriesCredentials(server: McpServerConfig) {
+  return Boolean(buildHeaders(server)) || secretsInTarget({ ...server, command: undefined, args: [] }).length > 0;
+}
+
+export function isAuthFailure(error: unknown) {
   if (!(error instanceof Error)) {
     return false;
   }
@@ -57,9 +65,69 @@ function isAuthFailure(error: unknown) {
     message.includes("401") ||
     message.includes("unauthorized") ||
     message.includes("invalid_token") ||
+    message.includes("invalid_grant") ||
     message.includes("token expired") ||
     message.includes("expired token")
   );
+}
+
+/** The transport itself was refused, so the server did not run what was sent. */
+const rejectedByTransport = (error: unknown) => error instanceof UnauthorizedError || (error as { code?: unknown })?.code === 401;
+
+/** Every value of a server that must not be shown. */
+export function secretsOf(server: McpServerConfig) {
+  return [
+    ...Object.values(server.env ?? {}),
+    ...Object.values(server.headers ?? {}),
+    server.oauth?.accessToken,
+    server.oauth?.refreshToken,
+    server.oauth?.clientSecret,
+    ...secretsInTarget(server),
+  ].filter((value): value is string => Boolean(value));
+}
+
+/** A server may repeat in an error the credential it was given. */
+export function hideSecrets(error: unknown, server: McpServerConfig) {
+  if (error instanceof Error) {
+    // Short values would hide unrelated text.
+    error.message = secretsOf(server).filter((secret) => secret.length >= 6).reduce((text, secret) => text.replaceAll(secret, "***"), error.message);
+  }
+  return error;
+}
+
+const renewing = new Map<string, Promise<McpOAuthConfig | undefined>>();
+
+/**
+ * One renewal at a time for a server, stored as soon as it answers: a rotating refresh token works
+ * once, whatever happens to the request that spent it. A refused renewal is not the end: the old
+ * token is tried, and its refusal asks for a new sign-in.
+ */
+export async function renewOAuth(server: McpServerConfig): Promise<McpOAuthConfig | undefined> {
+  const oauth = server.oauth!;
+  const latest = latestOAuth(server);
+  // Renewed by someone else since this copy was read: that token is the live one.
+  if (latest && latest.refreshToken !== oauth.refreshToken) return latest;
+
+  const key = `${server.id}\n${oauth.refreshToken}`;
+  let running = renewing.get(key);
+  if (!running) {
+    running = refreshMcpOAuthToken(oauth, server.url ?? "")
+      .then((next) => {
+        const current = getServer(server.id);
+        if (next && current?.oauth && current.oauth.refreshToken === oauth.refreshToken) current.oauth = next;
+        return next ?? undefined;
+      })
+      .catch(() => undefined)
+      .finally(() => renewing.delete(key));
+    renewing.set(key, running);
+  }
+  return running;
+}
+
+/** What is stored for the same sign-in, if anything. */
+function latestOAuth(server: McpServerConfig) {
+  const stored = getServer(server.id)?.oauth;
+  return stored && stored.grantedAt === server.oauth?.grantedAt && stored.clientId === server.oauth?.clientId ? stored : undefined;
 }
 
 async function resolveOAuthConfig(server: McpServerConfig) {
@@ -71,7 +139,7 @@ async function resolveOAuthConfig(server: McpServerConfig) {
     return server.oauth;
   }
 
-  return (await refreshMcpOAuthToken(server.oauth, server.url ?? "")) ?? server.oauth;
+  return (await renewOAuth(server)) ?? server.oauth;
 }
 
 async function maybeRefreshOAuth(server: McpServerConfig, force = false) {
@@ -80,7 +148,7 @@ async function maybeRefreshOAuth(server: McpServerConfig, force = false) {
   }
 
   const refreshed = force
-    ? await refreshMcpOAuthToken(server.oauth, server.url ?? "")
+    ? await renewOAuth(server)
     : await resolveOAuthConfig(server);
   if (!refreshed) {
     return server;
@@ -108,6 +176,7 @@ async function buildTransport(server: McpServerConfig) {
           ...getDefaultEnvironment(),
           ...server.env,
         },
+        // Read below: a full pipe would stall the server.
         stderr: "pipe",
         }),
       };
@@ -116,6 +185,7 @@ async function buildTransport(server: McpServerConfig) {
       return {
         server: resolvedServer,
         transport: new SSEClientTransport(new URL(server.url ?? ""), {
+        fetch: createMcpFetch({ hasCredentials: carriesCredentials(resolvedServer) }),
         requestInit: {
           headers: buildHeaders(resolvedServer),
         },
@@ -125,6 +195,7 @@ async function buildTransport(server: McpServerConfig) {
       return {
         server: resolvedServer,
         transport: new StreamableHTTPClientTransport(new URL(server.url ?? ""), {
+        fetch: createMcpFetch({ hasCredentials: carriesCredentials(resolvedServer) }),
         requestInit: {
           headers: buildHeaders(resolvedServer),
         },
@@ -133,11 +204,11 @@ async function buildTransport(server: McpServerConfig) {
   }
 }
 
-async function createConnectedClient(server: McpServerConfig) {
+export async function createConnectedClient(server: McpServerConfig, source: McpLogSource) {
   const client = new Client(
     {
       name: "mcp-hub-ui",
-      version: process.env["npm_package_version"] ?? "1.0.0",
+      version: process.env.NEXT_PUBLIC_APP_VERSION ?? "1.0.0",
     },
     {
       capabilities: {},
@@ -146,24 +217,44 @@ async function createConnectedClient(server: McpServerConfig) {
   const connection = await buildTransport(server);
   const transport = connection.transport;
   const resolvedServer = connection.server;
-  const secrets = [
-    ...Object.values(resolvedServer.env ?? {}),
-    ...Object.values(resolvedServer.headers ?? {}),
-    resolvedServer.oauth?.accessToken,
-    resolvedServer.oauth?.refreshToken,
-    resolvedServer.oauth?.clientSecret,
-  ].filter((value): value is string => Boolean(value));
+  const secrets = secretsOf(resolvedServer);
+  // The client tells the transport which version was agreed; this is the only place to read it.
+  let protocolVersion: string | undefined;
+  const negotiated = transport as { setProtocolVersion?: (version: string) => void };
+  const setProtocolVersion = negotiated.setProtocolVersion?.bind(transport);
+  negotiated.setProtocolVersion = (version) => {
+    protocolVersion = version;
+    setProtocolVersion?.(version);
+  };
+  // The last lines a STDIO server wrote are usually why it did not start.
+  let stderr = "";
+  (transport as { stderr?: NodeJS.ReadableStream | null }).stderr?.on("data", (chunk: Buffer) => {
+    stderr = (stderr + chunk.toString()).slice(-STDERR_KEPT);
+  });
   try {
-    await client.connect(tapTransport(transport, resolvedServer.id, secrets));
+    await client.connect(
+      tapTransport(transport, resolvedServer.id, secrets, source),
+      resolvedServer.transport === "stdio" ? { timeout: STDIO_CONNECT_TIMEOUT_MS } : undefined,
+    );
   } catch (error) {
-    recordMcpFailure(resolvedServer.id, "connect", error, secrets);
-    throw error;
+    const said = secrets.reduce((text, secret) => text.replaceAll(secret, "***"), stderr.trim());
+    if (said && error instanceof Error) error.message = `${error.message}\n${said}`;
+    recordMcpFailure(resolvedServer.id, "connect", error, secrets, source);
+    // A STDIO server that never finished connecting would otherwise stay running.
+    await transport.close().catch(() => undefined);
+    throw hideSecrets(error, resolvedServer);
   }
 
   return {
     client,
     server: resolvedServer,
+    protocolVersion,
     async close() {
+      // Closing only drops the connection: an HTTP server keeps the session until it is told.
+      const session = transport as { terminateSession?: () => Promise<void> };
+      if (session.terminateSession) {
+        await Promise.race([session.terminateSession().catch(() => undefined), delay(2000, undefined, { ref: false })]);
+      }
       await transport.close().catch(() => undefined);
     },
   };
@@ -172,6 +263,7 @@ async function createConnectedClient(server: McpServerConfig) {
 async function withOAuthRetry<T>(
   server: McpServerConfig,
   action: (resolvedServer: McpServerConfig) => Promise<T>,
+  mayRetry: (error: unknown) => boolean = () => true,
 ): Promise<{ result: T; server: McpServerConfig }> {
   const resolvedServer = await maybeRefreshOAuth(server);
 
@@ -181,8 +273,8 @@ async function withOAuthRetry<T>(
       server: resolvedServer,
     };
   } catch (error) {
-    if (!isAuthFailure(error) || resolvedServer.authMode !== "oauth" || !resolvedServer.oauth) {
-      throw error;
+    if (!mayRetry(error) || !isAuthFailure(error) || resolvedServer.authMode !== "oauth" || !resolvedServer.oauth) {
+      throw hideSecrets(error, resolvedServer);
     }
 
     const refreshedServer = await maybeRefreshOAuth({
@@ -207,35 +299,41 @@ async function withOAuthRetry<T>(
   }
 }
 
-export function createInspectableServerConfig(server: MutableMcpServer): McpServerConfig {
+export function toDiscoveredTool(tool: {
+  name: string;
+  description?: string;
+  inputSchema: McpDiscoveredTool["inputSchema"];
+  outputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
+}): McpDiscoveredTool {
   return {
-    approvalMode: server.approvalMode ?? "never",
-    approvedToolNames: server.approvedToolNames ?? [],
-    args: server.args,
-    command: server.command,
-    connectionStatus: server.connectionStatus ?? "pending",
-    enabled: server.enabled ?? true,
-    description: server.description,
-    env: server.env,
-    errorMessage: server.errorMessage,
-    headers: server.headers,
-    authMode: server.authMode,
-    oauth: server.oauth,
-    id: server.id,
-    lastCheckedAt: server.lastCheckedAt,
-    name: server.name,
-    tools: server.tools ?? [],
-    prompts: server.prompts,
-    resources: server.resources,
-    transport: server.transport,
-    url: server.url,
+    description: tool.description,
+    // Kept whole: the inspector builds its form from it.
+    inputSchema: tool.inputSchema,
+    name: tool.name,
+    outputSchema: tool.outputSchema,
+    readOnly: tool.annotations?.readOnlyHint ?? false,
+    isDestructive: tool.annotations?.destructiveHint === true,
   };
 }
 
-export async function inspectMcpServer(server: McpServerConfig): Promise<McpInspectResponse> {
+const checking = new WeakMap<McpServerConfig, Promise<McpInspectResponse>>();
+
+/** A background check already on its way is shared: a slow server would otherwise pile them up. */
+export function inspectMcpServer(server: McpServerConfig, source: McpLogSource): Promise<McpInspectResponse> {
+  if (source !== "check") return inspect(server, source);
+  let running = checking.get(server);
+  if (!running) {
+    running = inspect(server, source).finally(() => checking.delete(server));
+    checking.set(server, running);
+  }
+  return running;
+}
+
+async function inspect(server: McpServerConfig, source: McpLogSource): Promise<McpInspectResponse> {
   try {
     const { result, server: resolvedServer } = await withOAuthRetry(server, async (resolved) => {
-      const connection = await createConnectedClient(resolved);
+      const connection = await createConnectedClient(resolved, source);
       try {
         const toolsResult = connection.client.getServerCapabilities()?.tools
           ? await connection.client.listTools()
@@ -256,20 +354,7 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
             }).catch(() => [])
           : [];
 
-        const tools = toolsResult.tools.map((tool) => ({
-          description: tool.description,
-          inputSchema:
-            tool.inputSchema && typeof tool.inputSchema === "object"
-              ? {
-                  type: "object" as const,
-                  properties: tool.inputSchema.properties,
-                  required: tool.inputSchema.required,
-                }
-              : undefined,
-          name: tool.name,
-          readOnly: tool.annotations?.readOnlyHint ?? false,
-          isDestructive: tool.annotations?.destructiveHint === true,
-        }));
+        const tools = toolsResult.tools.map(toDiscoveredTool);
 
         return {
           tools,
@@ -294,14 +379,10 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
     return {
       server: {
         ...resolvedServer,
-        approvedToolNames:
-          server.approvalMode === "selected"
-            ? server.approvedToolNames.filter((toolName) =>
-                tools.some((tool) => tool.name === toolName),
-              )
-            : [],
+        oauth: latestOAuth(resolvedServer) ?? resolvedServer.oauth,
         connectionStatus: "connected",
         errorMessage: undefined,
+        needsAuth: false,
         lastCheckedAt: String(Date.now()),
         tools,
         prompts,
@@ -313,6 +394,7 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
       server: {
         ...server,
         connectionStatus: "error",
+        needsAuth: server.authMode === "oauth" && isAuthFailure(error),
         errorMessage:
           error instanceof Error ? error.message : "Could not connect to MCP server.",
         lastCheckedAt: String(Date.now()),
@@ -322,47 +404,115 @@ export async function inspectMcpServer(server: McpServerConfig): Promise<McpInsp
   }
 }
 
+/** Checked by every path that runs a tool, so that no route can skip it. */
+export function assertToolEnabled(server: McpServerConfig, toolName: string) {
+  if (toolDecision(server.id, toolName) === "disabled") {
+    throw new Error(`Tool "${toolName}" is turned off on server "${server.name}".`);
+  }
+}
+
 export async function executeMcpTool(
   server: McpServerConfig,
   toolName: string,
   args: Record<string, unknown>,
+  source: McpLogSource,
+  signal?: AbortSignal,
 ) {
-  if (!isToolExecutionAllowed(server, toolName)) {
-    throw new Error(`Tool "${toolName}" is not approved for execution on server "${server.name}".`);
-  }
+  assertToolEnabled(server, toolName);
 
-  const { result, server: resolvedServer } = await withOAuthRetry(server, async (resolved) => {
-    const { client, close } = await createConnectedClient(resolved);
-
-    try {
-      return await client.callTool({
-        name: toolName,
-        arguments: args,
-      });
-    } finally {
-      await close();
-    }
-  });
-
-  if (server.authMode === "oauth" && resolvedServer.oauth) {
-    server.oauth = resolvedServer.oauth;
-  }
-
+  let sent = false;
+  const { result } = await withOAuthRetry(
+    server,
+    async (resolved) => {
+      const { client } = await chatConnection(resolved, source);
+      sent = true;
+      try {
+        return await client.callTool({ name: toolName, arguments: args }, undefined, { signal });
+      } catch (error) {
+        if (isAuthFailure(error)) await closeChatSession(server.id);
+        throw hideSecrets(error, resolved);
+      }
+    },
+    // Once sent, a call is only repeated when it certainly did not run: one approval, one call.
+    (error) => !sent || rejectedByTransport(error),
+  );
   return result;
 }
 
-async function withClient<T>(
+const CHAT_IDLE_MS = 5 * 60 * 1000;
+type Connection = Awaited<ReturnType<typeof createConnectedClient>>;
+type Kept = { target: string; token?: string; ready: Promise<Connection>; idle?: ReturnType<typeof setTimeout> };
+const holder = globalThis as typeof globalThis & { mcpChat?: Map<string, Kept> };
+const chatSessions = () => (holder.mcpChat ??= new Map<string, Kept>());
+
+export async function closeChatSession(id: string) {
+  const kept = chatSessions().get(id);
+  if (!kept) return;
+  chatSessions().delete(id);
+  clearTimeout(kept.idle);
+  await kept.ready.then((connection) => connection.close()).catch(() => undefined);
+}
+
+/** A server without `ping` still answered, so the session is alive. */
+const answers = (client: Client) =>
+  client.ping({ timeout: 5000 }).then(
+    () => true,
+    (error: { code?: number }) => error?.code === -32601,
+  );
+
+/**
+ * One connection per server for the calls of the chat, so that a server that keeps state between
+ * calls still has it. Replaced when the server, its sign-in or the session itself is gone.
+ */
+async function chatConnection(server: McpServerConfig, source: McpLogSource): Promise<Connection> {
+  const target = connectionIdentity(server);
+  const token = server.oauth?.accessToken;
+  let kept = chatSessions().get(server.id);
+
+  if (kept) {
+    const connection = await kept.ready.catch(() => undefined);
+    const alive = connection && kept.target === target && kept.token === token && (await answers(connection.client));
+    if (chatSessions().get(server.id) !== kept) return chatConnection(server, source);
+    if (alive) {
+      keepChat(server.id, kept);
+      return connection;
+    }
+    void closeChatSession(server.id);
+  }
+
+  kept = { target, token, ready: createConnectedClient(server, source) };
+  chatSessions().set(server.id, kept);
+  keepChat(server.id, kept);
+  try {
+    return await kept.ready;
+  } catch (error) {
+    if (chatSessions().get(server.id) === kept) chatSessions().delete(server.id);
+    throw error;
+  }
+}
+
+function keepChat(id: string, kept: Kept) {
+  clearTimeout(kept.idle);
+  kept.idle = setTimeout(() => void closeChatSession(id), CHAT_IDLE_MS);
+  kept.idle.unref?.();
+}
+
+export async function withClient<T>(
   server: McpServerConfig,
+  source: McpLogSource,
   action: (client: Client) => Promise<T>,
+  mayRetry?: (error: unknown) => boolean,
 ) {
   const { result } = await withOAuthRetry(server, async (resolved) => {
-    const { client, close } = await createConnectedClient(resolved);
+    const { client, close } = await createConnectedClient(resolved, source);
     try {
       return await action(client);
+    } catch (error) {
+      throw hideSecrets(error, resolved);
     } finally {
       await close();
     }
-  });
+  }, mayRetry);
   return result;
 }
 
@@ -371,30 +521,9 @@ export async function getMcpPromptText(
   name: string,
   args: Record<string, string>,
 ) {
-  return withClient(server, async (client) =>
-    promptToText(await client.getPrompt({ name, arguments: args })),
-  );
+  return withClient(server, "test", async (client) => promptToText(await client.getPrompt({ name, arguments: args })));
 }
 
 export async function readMcpResourceText(server: McpServerConfig, uri: string) {
-  return withClient(server, async (client) => resourceToText(await client.readResource({ uri })));
-}
-
-export function supportsOpenAIMcpTool(server: McpServerConfig) {
-  return server.transport === "streamable-http" && server.connectionStatus === "connected";
-}
-
-export function getRemoteMcpHeaders(server: McpServerConfig) {
-  return buildHeaders(server);
-}
-
-export function describeMcpTransport(transport: McpTransport) {
-  switch (transport) {
-    case "stdio":
-      return "STDIO";
-    case "sse":
-      return "SSE";
-    default:
-      return "Streamable HTTP";
-  }
+  return withClient(server, "test", async (client) => resourceToText(await client.readResource({ uri })));
 }
