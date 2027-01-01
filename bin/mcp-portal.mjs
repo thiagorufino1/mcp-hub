@@ -15,7 +15,7 @@ const shouldOpenBrowser = !args.includes("--no-open");
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-  mcp-hub - local web UI for MCP servers and LLM chat
+  mcp-playground - local web UI for MCP servers and LLM chat
 
   Usage:
     npx @thiagorufino/mcp-playground [options]
@@ -90,7 +90,7 @@ const url = `http://${requestedHost === "::1" ? "[::1]" : requestedHost}:${port}
 const token = randomBytes(32).toString("base64url");
 const appUrl = `${url}/#token=${token}`;
 
-console.log(`\n  mcp-hub starting on ${url} ...\n`);
+console.log(`\n  mcp-playground starting on ${url} ...\n`);
 
 const child = spawn(process.execPath, [serverPath], {
   env: {

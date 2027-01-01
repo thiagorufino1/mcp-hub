@@ -2,7 +2,7 @@
 
 ## Runtime model
 
-`mcp-hub` is a local-first CLI application. The supported deployment model is loopback-only access on:
+`mcp-playground` is a local-first CLI application. The supported deployment model is loopback-only access on:
 
 - `127.0.0.1`
 - `localhost`
