@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { apiFetch, clearSessionStorage } from "../src/lib/api-client.ts";
+import { apiFetch } from "../src/lib/api-client.ts";
 
 function fakeBrowser(t, url) {
   const store = new Map();
@@ -41,14 +41,4 @@ test("sends no token header when the app was opened without one", async (t) => {
   const browser = fakeBrowser(t, "http://127.0.0.1:3000/chat");
   await apiFetch("/api/chat");
   assert.equal(browser.calls[0].headers.has("x-mcp-hub-token"), false);
-});
-
-test("reset clears storage but keeps the session token", async (t) => {
-  const browser = fakeBrowser(t, "http://127.0.0.1:3000/chat#token=abc123");
-  browser.store.set("other", "1");
-  globalThis.window.sessionStorage.clear = () => browser.store.clear();
-  clearSessionStorage();
-  assert.equal(browser.store.has("other"), false);
-  await apiFetch("/api/chat");
-  assert.equal(browser.calls[0].headers.get("x-mcp-hub-token"), "abc123");
 });

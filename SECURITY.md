@@ -2,7 +2,7 @@
 
 ## Runtime model
 
-`mcp-hub` is a local-first CLI application. The supported deployment model is loopback-only access on:
+`mcp-playground` is a local-first CLI application. The supported deployment model is loopback-only access on:
 
 - `127.0.0.1`
 - `localhost`
@@ -10,21 +10,31 @@
 
 Binding the web server to a non-local interface is intentionally blocked in the public package because MCP `stdio` integrations can launch local processes and must not be exposed to other devices on the network.
 
+## Access to the local API
+
+Every `/api` route requires the token created for the run (by the CLI, or by `npm run dev`), a loopback `Host`, no foreign `Origin` and a JSON body. Without a token configured, nothing is answered. The token is in the link that opens the app; on a shared machine, other users may be able to see the browser's command line.
+
 ## Sensitive data
 
-- LLM credentials and sensitive MCP configuration such as auth headers and environment variables are stored in browser `sessionStorage`
-- OAuth client/session data for remote MCP auth is also stored only in browser `sessionStorage`
-- Existing legacy local credentials are migrated into `sessionStorage` and removed from `localStorage`
-- Session-scoped credentials are normally cleared when the browser session ends, subject to browser restore/session behavior
-- Chat history and non-sensitive UI preferences may persist in browser `localStorage` for usability
+- Model keys, MCP headers, environment variables and OAuth tokens are kept in the memory of the local server. The app writes none of them to disk on its own, and a restart forgets them. A backup you export holds keys only when you give it a password, encrypted with it
+- The browser receives masked views and sends back ids. Stored values are never returned
+- The browser's storage holds preferences (theme, language, system prompts) and, for the tab only, the access token of the run. No provider or server credentials
+- Secrets recognized in a server's URL or command arguments are masked, but not every form can be recognized. Prefer headers or environment variables
+- The MCP log masks password and token fields, but server responses may still hold sensitive data
 
-## Persistence boundaries
+## Tool execution
 
-- Sensitive provider credentials are intended to be session-scoped
-- Session-scoped MCP configuration is normally cleared when the browser session ends, subject to browser behavior
-- OAuth access tokens, refresh tokens, and client registration data follow the same session-scoped boundary
-- Non-sensitive UX state may persist longer for convenience
-- The project does not send stored credentials to any backend operated by the maintainer
+- A tool runs only if it is enabled and either allowed or approved for that call. Approvals are signed, bound to the tool, its arguments, the server's connection and sign-in, and usable once. This is checked again right before the call
+- The chat and the MCP Inspector follow the same rules
+- MCP `stdio` servers are processes running with the permissions of the user who started the app. There is no sandbox
+
+## Known limits
+
+- Link-local and cloud metadata addresses are blocked for remote MCP servers. Other private addresses are allowed, because local servers are a normal use
+- A backup file decides what is imported. Read the preview, and only import files you trust
+- There is no rate limiting; the API is reachable only with the token
+- The Content Security Policy allows inline scripts and styles, which Next.js needs
+- The descriptions of MCP tools reach the model, so a malicious server can try to mislead it
 
 ## Safe usage guidance
 

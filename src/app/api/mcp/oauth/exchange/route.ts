@@ -1,52 +1,40 @@
-import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
-import { exchangeMcpOAuthCode } from "@/lib/mcp-oauth";
-
 import { z } from "zod";
 
-const OAuthExchangeSchema = z.object({
-  clientId: z.string().trim().min(1),
-  clientSecret: z.string().trim().optional(),
-  code: z.string().trim().min(1),
-  codeVerifier: z.string().trim().min(1),
-  mcpUrl: z.string().trim().url(),
-  redirectUri: z.string().trim().url(),
-  state: z.string().trim().min(1),
-  tokenEndpoint: z.string().trim().url(),
-});
+import { fail, readRequest } from "@/lib/api-route";
+import { exchangeMcpOAuthCode } from "@/lib/mcp-oauth";
+import { findOAuth } from "@/lib/oauth-pending";
+
+const Body = z.object({ code: z.string().trim().min(1), state: z.string().trim().min(1), iss: z.string().max(2000).optional() });
 
 export async function POST(request: Request) {
-  const rejected = rejectUnsafeApiRequest(request);
-  if (rejected) return rejected;
+  const { data, response } = await readRequest(request, Body);
+  if (response) return response;
 
-  let body: z.infer<typeof OAuthExchangeSchema>;
+  const entry = findOAuth(data.state);
+  if (!entry) return fail("The sign-in expired. Try again.", 400);
 
-  try {
-    body = OAuthExchangeSchema.parse(await request.json());
-  } catch {
-    return Response.json({ error: "Invalid OAuth exchange request." }, { status: 400 });
-  }
+  // RFC 9207: a code issued by another authorization server is not sent to this one's token endpoint.
+  if (data.iss ? data.iss !== entry.issuer : entry.requiresIssuer) return fail("The sign-in answer is from another authorization server.", 400);
 
   try {
-    const tokens = await exchangeMcpOAuthCode(body.tokenEndpoint, body);
-
-    return Response.json({
-      oauth: {
-        accessToken: tokens.accessToken,
-        clientId: body.clientId,
-        clientSecret: body.clientSecret,
-        expiresAt: tokens.expiresAt,
-        redirectUri: body.redirectUri,
-        refreshToken: tokens.refreshToken,
-        scope: tokens.scope,
-        tokenEndpoint: body.tokenEndpoint,
-        tokenType: tokens.tokenType ?? "Bearer",
-      },
-      state: body.state,
-    });
+    const tokens = await exchangeMcpOAuthCode(entry.tokenEndpoint, { ...entry, code: data.code, state: data.state });
+    entry.tokens = {
+      accessToken: tokens.accessToken,
+      clientId: entry.clientId,
+      clientSecret: entry.clientSecret,
+      expiresAt: tokens.expiresAt,
+      redirectUri: entry.redirectUri,
+      refreshToken: tokens.refreshToken,
+      scope: tokens.scope,
+      tokenEndpoint: entry.tokenEndpoint,
+      authorizationServerUrl: entry.authorizationServerUrl,
+      resource: entry.resource,
+      resourceUrl: entry.mcpUrl,
+      tokenType: tokens.tokenType ?? "Bearer",
+    };
+    // The tokens stay here until the server is saved.
+    return Response.json({ ok: true });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "OAuth exchange failed." },
-      { status: 422 },
-    );
+    return fail(error);
   }
 }

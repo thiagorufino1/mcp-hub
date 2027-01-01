@@ -1,36 +1,24 @@
 import { z } from "zod";
 
-import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
+import { fail, readRequest } from "@/lib/api-route";
 import { readMcpResourceText } from "@/lib/mcp-client";
-import { normalizeServerPayload } from "@/lib/mcp-server-payload";
-import type { McpServerConfig } from "@/types/mcp";
+import { getServer } from "@/lib/store";
 
-const BodySchema = z.object({
-  server: z.record(z.string(), z.unknown()),
-  uri: z.string().min(1),
+const Body = z.object({
+  serverId: z.string().max(80),
+  uri: z.string().min(1).max(2000),
 });
 
 export async function POST(request: Request) {
-  const rejected = rejectUnsafeApiRequest(request);
-  if (rejected) return rejected;
+  const { data, response } = await readRequest(request, Body);
+  if (response) return response;
 
-  const body = BodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) {
-    return Response.json({ error: "Invalid resource request." }, { status: 400 });
-  }
-
-  const normalized = normalizeServerPayload(body.data.server as Partial<McpServerConfig>);
-  if ("error" in normalized) {
-    return Response.json({ error: normalized.error }, { status: 400 });
-  }
+  const server = getServer(data.serverId);
+  if (!server?.enabled) return fail("Unknown or disabled MCP server.", 404);
 
   try {
-    const text = await readMcpResourceText(normalized.server, body.data.uri);
-    return Response.json({ text });
+    return Response.json({ text: await readMcpResourceText(server, data.uri) });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Failed to read the MCP resource." },
-      { status: 422 },
-    );
+    return fail(error);
   }
 }

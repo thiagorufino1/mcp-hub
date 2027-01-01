@@ -11,6 +11,7 @@ export type LLMConfig =
       provider: "bedrock";
       accessKeyId: string;
       secretKey: string;
+      sessionToken?: string;
       region: string;
       modelId: string;
     }
@@ -21,7 +22,3 @@ export type LLMConfig =
   | { provider: "xai"; apiKey: string; model: string }
   | { provider: "mistral"; apiKey: string; model: string }
   | { provider: "deepseek"; apiKey: string; model: string };
-
-export const LLM_CONFIG_STORAGE_KEY = "mcp-hub-llm-config";
-export const LEGACY_LLM_CONFIG_STORAGE_KEY = "mcp-hub-llm-config";
-export const LLM_CONFIGURED_COOKIE = "mcp-hub-configured";

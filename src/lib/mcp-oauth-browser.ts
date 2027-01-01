@@ -2,48 +2,20 @@
 
 import { isSafeAuthorizationUrl } from "./oauth-url.ts";
 
-export type PendingMcpOAuth = {
-  authorizationServerUrl: string;
-  clientId: string;
-  clientName: string;
-  clientSecret?: string;
-  codeVerifier: string;
-  redirectUri: string;
-  resourceUrl: string;
-  scope?: string;
-  state: string;
-  tokenEndpoint: string;
-};
-
-const PENDING_PREFIX = "mcp-hub-oauth-pending";
-
-function getStorageKey(state: string) {
-  return `${PENDING_PREFIX}:${state}`;
-}
-
-export function savePendingMcpOAuth(value: PendingMcpOAuth) {
-  window.sessionStorage.setItem(getStorageKey(value.state), JSON.stringify(value));
-}
-
-export function readPendingMcpOAuth(state: string) {
-  try {
-    const raw = window.sessionStorage.getItem(getStorageKey(state));
-    return raw ? (JSON.parse(raw) as PendingMcpOAuth) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function clearPendingMcpOAuth(state: string) {
-  window.sessionStorage.removeItem(getStorageKey(state));
+/**
+ * Opened empty, and on the click itself, before anything is awaited: later the browser blocks it.
+ * Empty also so the opener can be cut before the authorization page loads.
+ */
+export function openOAuthWindow() {
+  return window.open("", "mcp-oauth", "width=520,height=720");
 }
 
 export function waitForMcpOAuthCallback(
   state: string,
   authUrl: string,
-  options?: { timeoutMs?: number },
+  options?: { timeoutMs?: number; popup?: Window | null },
 ) {
-  return new Promise<{ code?: string; error?: string; errorDescription?: string }>((resolve, reject) => {
+  return new Promise<{ code?: string; error?: string; errorDescription?: string; iss?: string }>((resolve, reject) => {
     if (!isSafeAuthorizationUrl(authUrl)) {
       reject(new Error("Blocked unsafe OAuth authorization URL."));
       return;
@@ -52,9 +24,10 @@ export function waitForMcpOAuthCallback(
     let popup: Window | null = null;
     let timeoutId: number | undefined;
     let intervalId: number | undefined;
+    const channel = new BroadcastChannel("mcp-oauth");
 
     function cleanup() {
-      window.removeEventListener("message", handleMessage);
+      channel.close();
       if (timeoutId) {
         window.clearTimeout(timeoutId);
       }
@@ -67,15 +40,12 @@ export function waitForMcpOAuthCallback(
     }
 
     function handleMessage(event: MessageEvent) {
-      if (event.origin !== window.location.origin) {
-        return;
-      }
-
       const data = event.data as {
         code?: string;
         error?: string;
         errorDescription?: string;
         state?: string;
+        iss?: string;
         type?: string;
       } | null;
 
@@ -88,17 +58,20 @@ export function waitForMcpOAuthCallback(
         code: data.code,
         error: data.error,
         errorDescription: data.errorDescription,
+        iss: data.iss,
       });
     }
 
-    window.addEventListener("message", handleMessage);
-    popup = window.open(authUrl, "mcp-oauth", "width=520,height=720");
+    channel.addEventListener("message", handleMessage);
+    popup = options?.popup ?? openOAuthWindow();
 
     if (!popup) {
       cleanup();
       reject(new Error("Popup blocked. Allow popups and try again."));
       return;
     }
+    popup.opener = null;
+    popup.location.replace(authUrl);
 
     intervalId = window.setInterval(() => {
       if (popup?.closed) {

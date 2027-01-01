@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { PlaygroundShell } from "@/components/playground/playground-shell";
 
-export default async function HomePage() {
-  redirect("/chat");
+export default function HomePage() {
+  return <PlaygroundShell />;
 }

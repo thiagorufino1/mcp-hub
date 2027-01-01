@@ -121,7 +121,7 @@ export function createOAuthFetch(mcpUrl: string, options: { resolve?: Resolve } 
         url,
         {
           method: init.method ?? "GET",
-          headers: { "User-Agent": "mcp-hub", ...init.headers },
+          headers: { "User-Agent": "mcp-playground", ...init.headers },
           // A pooled socket could have been opened under another policy.
           agent: false,
           lookup,

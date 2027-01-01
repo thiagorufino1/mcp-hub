@@ -30,6 +30,7 @@ function oauthServer(overrides = {}) {
     }
     if (request.url.startsWith("/.well-known/oauth-authorization-server")) {
       return json(response, {
+        issuer: base,
         authorization_endpoint: `${base}/authorize`,
         token_endpoint: `${base}/token`,
         ...overrides,

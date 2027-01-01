@@ -1,37 +1,25 @@
 import { z } from "zod";
 
-import { rejectUnsafeApiRequest } from "@/lib/local-api-request";
+import { fail, readRequest } from "@/lib/api-route";
 import { getMcpPromptText } from "@/lib/mcp-client";
-import { normalizeServerPayload } from "@/lib/mcp-server-payload";
-import type { McpServerConfig } from "@/types/mcp";
+import { getServer } from "@/lib/store";
 
-const BodySchema = z.object({
-  server: z.record(z.string(), z.unknown()),
-  name: z.string().min(1),
+const Body = z.object({
+  serverId: z.string().max(80),
+  name: z.string().min(1).max(200),
   args: z.record(z.string(), z.string()).optional().default({}),
 });
 
 export async function POST(request: Request) {
-  const rejected = rejectUnsafeApiRequest(request);
-  if (rejected) return rejected;
+  const { data, response } = await readRequest(request, Body);
+  if (response) return response;
 
-  const body = BodySchema.safeParse(await request.json().catch(() => null));
-  if (!body.success) {
-    return Response.json({ error: "Invalid prompt request." }, { status: 400 });
-  }
-
-  const normalized = normalizeServerPayload(body.data.server as Partial<McpServerConfig>);
-  if ("error" in normalized) {
-    return Response.json({ error: normalized.error }, { status: 400 });
-  }
+  const server = getServer(data.serverId);
+  if (!server?.enabled) return fail("Unknown or disabled MCP server.", 404);
 
   try {
-    const text = await getMcpPromptText(normalized.server, body.data.name, body.data.args);
-    return Response.json({ text });
+    return Response.json({ text: await getMcpPromptText(server, data.name, data.args) });
   } catch (error) {
-    return Response.json(
-      { error: error instanceof Error ? error.message : "Failed to get the MCP prompt." },
-      { status: 422 },
-    );
+    return fail(error);
   }
 }

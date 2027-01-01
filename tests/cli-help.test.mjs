@@ -11,7 +11,7 @@ test("CLI help exits cleanly and documents options", () => {
   });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /mcp-hub/i);
+  assert.match(result.stdout, /mcp-playground/i);
   assert.match(result.stdout, /--port <number>/);
   assert.match(result.stdout, /--host <address>/);
   assert.match(result.stdout, /--no-open/);

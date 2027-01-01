@@ -45,8 +45,6 @@ function toServer(entry: unknown, name: string): McpServerConfig | null {
     headers: {},
     tools: [],
     connectionStatus: "pending",
-    approvalMode: "always",
-    approvedToolNames: [],
   };
 
   if (typeof command === "string" && command.trim()) {
@@ -58,6 +56,134 @@ function toServer(entry: unknown, name: string): McpServerConfig | null {
   }
 
   return null;
+}
+
+export type ImportErrorCode =
+  | "syntax" | "noServers" | "tooMany" | "notObject" | "missingTarget" | "both"
+  | "command" | "args" | "env" | "headers" | "url" | "type" | "typeConflict";
+
+export type ImportError = { code: ImportErrorCode; field?: string; line?: number; column?: number };
+
+export type ImportValidation =
+  | { status: "empty" }
+  | { status: "invalid"; errors: ImportError[] }
+  | { status: "valid"; count: number; renamed: { from: string; to: string }[] };
+
+/** The reference server of the Model Context Protocol project. */
+export const MCP_EXAMPLE = `{
+  "mcpServers": {
+    "everything-http": {
+      "type": "streamable-http",
+      "url": "http://localhost:3001/mcp"
+    }
+  }
+}`;
+
+/** Where the text stops being JSON. Browsers word their own messages differently. */
+function syntaxErrorAt(text: string) {
+  let at = 0;
+  const space = () => {
+    while (" \t\r\n".includes(text[at] ?? "x")) at += 1;
+  };
+  const literal = (pattern: RegExp) => {
+    pattern.lastIndex = at;
+    const found = pattern.exec(text);
+    if (found) at = pattern.lastIndex;
+    return found !== null;
+  };
+  const string = () => literal(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y);
+  const value = (depth: number): boolean => {
+    if (depth > 100) return false;
+    space();
+    const open = text[at];
+    if (open !== "{" && open !== "[") return string() || literal(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y);
+    const close = open === "{" ? "}" : "]";
+    at += 1;
+    space();
+    if (text[at] === close) return (at += 1) > 0;
+    for (;;) {
+      if (open === "{") {
+        space();
+        if (!string()) return false;
+        space();
+        if (text[at] !== ":") return false;
+        at += 1;
+      }
+      if (!value(depth + 1)) return false;
+      space();
+      if (text[at] === close) return (at += 1) > 0;
+      if (text[at] !== ",") return false;
+      at += 1;
+    }
+  };
+  if (value(0)) space();
+  return at;
+}
+
+function position(text: string, index: number) {
+  const before = text.slice(0, index).split("\n");
+  return { line: before.length, column: before[before.length - 1].length + 1 };
+}
+
+/** The line of a key, looked up after the entry it belongs to. */
+function keyPosition(text: string, keys: string[]) {
+  let index = 0;
+  for (const key of keys) {
+    const found = text.indexOf(`${JSON.stringify(key)}`, index);
+    if (found === -1) break;
+    index = found;
+  }
+  return position(text, index);
+}
+
+function entryProblem(entry: unknown): { code: ImportErrorCode; key?: string } | null {
+  if (!isRecord(entry)) return { code: "notObject" };
+  const { command, args, env, headers, url, type } = entry;
+  if (command !== undefined && url !== undefined) return { code: "both" };
+  if (command === undefined && url === undefined) return { code: "missingTarget" };
+  if (command !== undefined && (typeof command !== "string" || !command.trim())) return { code: "command", key: "command" };
+  if (url !== undefined && (typeof url !== "string" || !isHttpUrl(url.trim()))) return { code: "url", key: "url" };
+  if (args !== undefined && (!Array.isArray(args) || !args.every((arg) => typeof arg === "string"))) return { code: "args", key: "args" };
+  if (env !== undefined && !isStringMap(env)) return { code: "env", key: "env" };
+  if (headers !== undefined && !isStringMap(headers)) return { code: "headers", key: "headers" };
+  if (type !== undefined) {
+    if (!["stdio", "sse", "streamable-http", "http"].includes(type as string)) return { code: "type", key: "type" };
+    if ((type === "stdio") !== (command !== undefined)) return { code: "typeConflict", key: "type" };
+  }
+  return null;
+}
+
+/** The same check runs while typing and again on the server before anything is imported. */
+export function validateMcpJson(text: string, existingNames: string[]): ImportValidation {
+  if (!text.trim()) return { status: "empty" };
+  const invalid = (...errors: ImportError[]): ImportValidation => ({ status: "invalid", errors });
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return invalid({ code: "syntax", ...position(text, syntaxErrorAt(text)) });
+  }
+
+  const root = isRecord(parsed) && parsed.mcpServers === undefined ? "servers" : "mcpServers";
+  const map = isRecord(parsed) ? parsed[root] : undefined;
+  if (!isRecord(map) || Object.keys(map).length === 0) return invalid({ code: "noServers", field: root });
+  if (existingNames.length + Object.keys(map).length > MAX_SERVERS) return invalid({ code: "tooMany", field: root });
+
+  const errors: ImportError[] = [];
+  for (const [name, entry] of Object.entries(map)) {
+    const problem = entryProblem(entry);
+    if (!problem) continue;
+    const keys = [root, name, ...(problem.key ? [problem.key] : [])];
+    errors.push({ code: problem.code, field: keys.join("."), ...keyPosition(text, keys) });
+  }
+  if (errors.length > 0) return invalid(...errors);
+
+  const { servers } = parseMcpJson(text, existingNames);
+  const renamed = Object.keys(map).flatMap((from, index) =>
+    servers[index].name === from ? [] : [{ from, to: servers[index].name }],
+  );
+  return { status: "valid", count: servers.length, renamed };
 }
 
 export function parseMcpJson(text: string, existingNames: string[]): McpImportResult {

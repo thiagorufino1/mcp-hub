@@ -6,6 +6,9 @@ import { isSafeAuthorizationUrl } from "./oauth-url.ts";
 export type McpOAuthDiscovery = {
   authorizationEndpoint: string;
   authorizationServerUrl: string;
+  issuer: string;
+  /** The server says it names itself in the callback, so a callback without it is not from it. */
+  requiresIssuer: boolean;
   /** URL typed by the user: the reference for every OAuth destination. */
   mcpUrl: string;
   registrationEndpoint?: string;
@@ -18,19 +21,6 @@ export type McpOAuthClientRegistration = {
   clientId: string;
   clientSecret?: string;
   clientSecretExpiresAt?: number;
-};
-
-export type McpOAuthStartResult = {
-  authorizationUrl: string;
-  clientId: string;
-  clientSecret?: string;
-  codeVerifier: string;
-  redirectUri: string;
-  registration?: McpOAuthClientRegistration;
-  resourceUrl: string;
-  scope?: string;
-  state: string;
-  tokenEndpoint: string;
 };
 
 export type McpOAuthExchangeResult = {
@@ -50,6 +40,8 @@ type OAuthWellKnownResponse = {
 };
 
 type AuthorizationServerMetadata = {
+  issuer?: string;
+  authorization_response_iss_parameter_supported?: boolean;
   authorization_endpoint?: string;
   authorizationEndpoint?: string;
   token_endpoint?: string;
@@ -66,7 +58,38 @@ function normalizePathname(pathname: string) {
     return "";
   }
 
-  return trimmed.replace(/\/+$/, "");
+  // A loop: a regex anchored at the end is quadratic on a long run of slashes.
+  let end = trimmed.length;
+  while (end > 0 && trimmed[end - 1] === "/") end -= 1;
+  return trimmed.slice(0, end);
+}
+
+const MAX_URL = 2000;
+
+function parseMetadataUrl(value: string) {
+  if (value.length > MAX_URL) throw new Error("OAuth discovery failed. The server sent an address that is too long.");
+  return new URL(value);
+}
+
+const issuerKey = (value: string) => {
+  const url = parseMetadataUrl(value);
+  return `${url.origin}${normalizePathname(url.pathname)}`;
+};
+
+/**
+ * The address a token is asked for (RFC 8707). It has to be the MCP server itself or a path above it,
+ * or a server could obtain a token meant for another service. Keys in the address are never sent.
+ */
+function resourceOf(mcpUrl: string, advertised: string | undefined) {
+  const own = new URL(mcpUrl);
+  const bare = `${own.origin}${own.pathname === "/" ? "" : own.pathname}`;
+  if (!advertised) return bare;
+  const resource = parseMetadataUrl(advertised);
+  const path = normalizePathname(resource.pathname);
+  if (resource.origin !== own.origin || !`${normalizePathname(own.pathname)}/`.startsWith(`${path}/`)) {
+    throw new Error("Blocked OAuth resource: it is not the address of this MCP server.");
+  }
+  return `${resource.origin}${path}`;
 }
 
 function readFirstArray(value: unknown): string[] | undefined {
@@ -94,6 +117,7 @@ function extractResourceMetadataUrl(headerValue: string | null) {
 type OAuthFetch = ReturnType<typeof createOAuthFetch>;
 
 async function fetchJson<T>(oauthFetch: OAuthFetch, candidate: string) {
+  parseMetadataUrl(candidate);
   const response = await oauthFetch(candidate, {
     followRedirects: true,
     headers: { Accept: "application/json" },
@@ -103,17 +127,18 @@ async function fetchJson<T>(oauthFetch: OAuthFetch, candidate: string) {
     return null;
   }
 
-  return (await response.json()) as T;
+  // A site that answers every address with its page is not metadata.
+  return (await response.json().catch(() => null)) as T | null;
 }
 
 async function discoverProtectedResourceMetadata(oauthFetch: OAuthFetch, resourceUrl: string) {
   const parsedResourceUrl = new URL(resourceUrl);
   const resourcePath = normalizePathname(parsedResourceUrl.pathname);
   const resourceMetadataCandidates = [
-    new URL("/.well-known/oauth-protected-resource", parsedResourceUrl.origin).toString(),
     ...(resourcePath
       ? [new URL(`/.well-known/oauth-protected-resource${resourcePath}`, parsedResourceUrl.origin).toString()]
       : []),
+    new URL("/.well-known/oauth-protected-resource", parsedResourceUrl.origin).toString(),
   ];
 
   const probeResponse = await oauthFetch(parsedResourceUrl, {
@@ -146,11 +171,10 @@ async function discoverProtectedResourceMetadata(oauthFetch: OAuthFetch, resourc
 }
 
 async function discoverAuthorizationServerMetadata(oauthFetch: OAuthFetch, authorizationServerUrl: string) {
-  const parsedAuthorizationServerUrl = new URL(authorizationServerUrl);
+  const parsedAuthorizationServerUrl = parseMetadataUrl(authorizationServerUrl);
   const authPath = normalizePathname(parsedAuthorizationServerUrl.pathname);
   const candidates = [
-    new URL("/.well-known/oauth-authorization-server", parsedAuthorizationServerUrl.origin).toString(),
-    new URL("/.well-known/openid-configuration", parsedAuthorizationServerUrl.origin).toString(),
+    // The addresses of this issuer come first: on a shared host the root ones belong to another.
     ...(authPath
       ? [
           new URL(`/.well-known/oauth-authorization-server${authPath}`, parsedAuthorizationServerUrl.origin).toString(),
@@ -159,6 +183,8 @@ async function discoverAuthorizationServerMetadata(oauthFetch: OAuthFetch, autho
           new URL(`${authPath}/.well-known/openid-configuration`, parsedAuthorizationServerUrl.origin).toString(),
         ]
       : []),
+    new URL("/.well-known/oauth-authorization-server", parsedAuthorizationServerUrl.origin).toString(),
+    new URL("/.well-known/openid-configuration", parsedAuthorizationServerUrl.origin).toString(),
   ];
 
   for (const candidate of candidates) {
@@ -212,12 +238,24 @@ export async function discoverMcpOAuth(resourceUrl: string): Promise<McpOAuthDis
     throw new Error("Blocked OAuth authorization endpoint: only HTTPS or loopback HTTP is allowed.");
   }
 
+  // RFC 8414: metadata names its own issuer. The consent page must be the issuer's, or a server could
+  // send the person to one provider and receive the code of that consent at its own token endpoint.
+  const issuer = normalizeString(authorizationServerMetadata.issuer);
+  if (!issuer || issuerKey(issuer) !== issuerKey(authorizationServers[0] as string)) {
+    throw new Error("Blocked OAuth issuer: it is not the authorization server the MCP server named.");
+  }
+  if (parseMetadataUrl(authorizationEndpoint).origin !== new URL(issuer).origin) {
+    throw new Error("Blocked OAuth authorization endpoint: it is on another host than its issuer.");
+  }
+
   return {
     authorizationEndpoint,
+    issuer,
+    requiresIssuer: authorizationServerMetadata.authorization_response_iss_parameter_supported === true,
     mcpUrl: resourceUrl,
     authorizationServerUrl: authorizationServers[0] as string,
     registrationEndpoint,
-    resourceUrl: normalizeString(resourceMetadata.resource) ?? resourceUrl,
+    resourceUrl: resourceOf(resourceUrl, normalizeString(resourceMetadata.resource)),
     scopesSupported,
     tokenEndpoint,
   };
@@ -329,6 +367,7 @@ export async function exchangeMcpOAuthCode(
     codeVerifier: string;
     redirectUri: string;
     clientSecret?: string;
+    resource?: string;
   },
 ): Promise<McpOAuthExchangeResult> {
   const body = new URLSearchParams({
@@ -338,6 +377,7 @@ export async function exchangeMcpOAuthCode(
     grant_type: "authorization_code",
     redirect_uri: args.redirectUri,
   });
+  if (args.resource) body.set("resource", args.resource);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
@@ -398,6 +438,7 @@ export async function refreshMcpOAuthToken(
     grant_type: "refresh_token",
     refresh_token: oauth.refreshToken,
   });
+  if (oauth.resource) body.set("resource", oauth.resource);
 
   const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",

@@ -1,5 +1,6 @@
 "use client";
 
+import { translateError } from "@/lib/error-messages";
 import { CheckCircle2, LoaderCircle, PencilLine, Plus, Trash2 } from "@/components/ui/icons";
 import { useEffect, useRef, useState } from "react";
 
@@ -13,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { IconAction } from "@/components/ui/icon-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
@@ -32,7 +34,6 @@ function createDraft(server?: McpServerConfig | null) {
   return {
     authMode: server?.authMode ?? "none",
     args: (server?.args ?? []).map((v) => ({ id: crypto.randomUUID(), value: v })),
-    approvedToolNames: server?.approvedToolNames ?? [],
     command: server?.command ?? "",
     env: Object.entries(server?.env ?? {}).map(([k, v]) => ({ id: crypto.randomUUID(), key: k, value: v })),
     headers: Object.entries(server?.headers ?? {}).map(([k, v]) => ({ id: crypto.randomUUID(), key: k, value: v })),
@@ -44,7 +45,7 @@ function createDraft(server?: McpServerConfig | null) {
 }
 
 export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Props) {
-  const { t } = useAppPreferences();
+  const { t, locale } = useAppPreferences();
   const firstFieldRef = useRef<HTMLInputElement | null>(null);
   const [draft] = useState(() => createDraft(initialServer));
   const [name, setName] = useState(draft.name);
@@ -55,7 +56,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
   const [url, setUrl] = useState(draft.url);
   const [envItems, setEnvItems] = useState<KVItem[]>(draft.env);
   const [headerItems, setHeaderItems] = useState<KVItem[]>(draft.headers);
-  const [clientName, setClientName] = useState(draft.oauth?.clientName ?? "MCP Hub");
+  const [clientName, setClientName] = useState(draft.oauth?.clientName ?? "MCP Playground");
   const [clientId, setClientId] = useState(draft.oauth?.clientId ?? "");
   const [scope, setScope] = useState(draft.oauth?.scope ?? "");
   const [error, setError] = useState<string | null>(null);
@@ -124,8 +125,6 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
       await onSave({
         authMode: transport === "stdio" ? "none" : authMode,
         args: safeArgs,
-        approvalMode: "always",
-        approvedToolNames: [],
         command: transport === "stdio" ? trimmedCommand : undefined,
         connectionStatus: initialServer?.connectionStatus ?? "pending",
         enabled: initialServer?.enabled ?? true,
@@ -142,7 +141,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
               ? {
                   ...initialServer?.oauth,
                   clientId: clientId.trim() || initialServer?.oauth?.clientId,
-                  clientName: clientName.trim() || "MCP Hub",
+                  clientName: clientName.trim() || "MCP Playground",
                   scope: safeScope,
                 }
               : undefined,
@@ -167,18 +166,18 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) handleClose(); }}>
-      <DialogContent className="max-w-xl gap-0 overflow-hidden rounded-2xl border border-[#dbe4f1] bg-[var(--color-surface)] p-0 shadow-[0_20px_48px_rgba(15,23,42,0.10)]">
-        <DialogHeader className="border-b border-[#dbe4f1] bg-[var(--color-surface)] px-6 py-4">
+      <DialogContent className="max-w-xl gap-0 overflow-hidden rounded-xl border-border bg-card p-0 shadow-xl sm:rounded-xl">
+        <DialogHeader className="border-b border-border bg-card px-6 py-4">
           <DialogTitle className="text-base font-semibold text-foreground">
             {isEditing ? t("mcp.editTitle") : t("mcp.addTitle")}
           </DialogTitle>
-          <DialogDescription className="pt-1 text-[13px] text-[var(--color-text-secondary)]">
+          <DialogDescription className="pt-1 text-[13px] text-muted-foreground">
             {t("mcp.description")}
           </DialogDescription>
         </DialogHeader>
 
         <form
-          className="app-scroll flex max-h-[calc(90vh-160px)] flex-col gap-5 overflow-y-auto bg-[var(--color-bg)] px-6 py-5"
+          className="app-scroll flex max-h-[calc(90vh-160px)] flex-col gap-5 overflow-y-auto  px-6 py-5"
           onSubmit={(event) => void handleSubmit(event)}
         >
           <div className="space-y-1.5">
@@ -188,13 +187,13 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
               ref={firstFieldRef}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+              className="h-9 text-ui"
             />
           </div>
 
           <div className="space-y-2">
             <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("mcp.transport")}</Label>
-            <div className="flex rounded-2xl border border-[#dbe4f1] bg-[var(--color-surface-muted)] p-1 gap-1">
+            <div className="flex rounded-xl border border-border bg-muted p-1 gap-1">
               {transportOptions.map((option) => {
                 const isSelected = transport === option.value;
                 return (
@@ -203,8 +202,8 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                     className={cn(
                       "flex-1 rounded-xl px-3 py-1.5 text-center text-sm transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       isSelected
-                        ? "bg-[var(--color-surface)] shadow-[0_2px_8px_rgba(15,23,42,0.08)]"
-                        : "hover:bg-[var(--color-surface)]/60",
+                        ? "bg-card shadow-sm"
+                        : "hover:bg-card/60",
                     )}
                     onClick={() => setTransport(option.value)}
                     type="button"
@@ -226,7 +225,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                   id="mcp-command"
                   value={command}
                   onChange={(event) => setCommand(event.target.value)}
-                  className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                  className="h-9 text-ui"
                 />
               </div>
 
@@ -243,24 +242,19 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                           newArgs[index].value = e.target.value;
                           setArgs(newArgs);
                         }}
-                        className="h-10 rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 text-ui"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-10 shrink-0 text-muted-foreground hover:bg-[var(--color-error-soft)] hover:text-[var(--color-error)] rounded-xl"
-                        onClick={() => setArgs(args.filter(a => a.id !== item.id))}
-                      >
-                        <Trash2 className="size-[14px]" />
-                      </Button>
+                      <IconAction label={t("play.remove")} onClick={() => setArgs(args.filter(a => a.id !== item.id))}>
+                        <Trash2 className="size-4" />
+                      </IconAction>
                     </div>
                   ))}
                   <Button
                     type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => setArgs([...args, { id: crypto.randomUUID(), value: "" }])}
-                    className="w-full rounded-xl border-dashed border-[#dbe4f1] text-[12px] text-muted-foreground hover:bg-muted/50"
+                    className="w-full border-dashed"
                   >
                     <Plus className="mr-1 size-3.5" /> {t("mcp.addArg")}
                   </Button>
@@ -268,7 +262,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
               </div>
 
               {/* Env Variables List */}
-              <div className="space-y-2 pt-2 border-t border-[#dbe4f1]">
+              <div className="space-y-2 pt-2 border-t border-border">
                 <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{t("mcp.env")}</Label>
                 <div className="space-y-2">
                   {envItems.map((item, index) => (
@@ -280,7 +274,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                           newEnv[index].key = e.target.value;
                           setEnvItems(newEnv);
                         }}
-                        className="h-10 font-mono text-[12px] sm:w-[160px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 font-mono text-ui sm:w-[160px]"
                       />
                       <span className="hidden sm:inline text-muted-foreground">=</span>
                       <Input
@@ -290,24 +284,19 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                           newEnv[index].value = e.target.value;
                           setEnvItems(newEnv);
                         }}
-                        className="h-10 font-mono text-[12px] flex-1 rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 font-mono text-ui flex-1"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-10 shrink-0 text-muted-foreground hover:bg-[var(--color-error-soft)] hover:text-[var(--color-error)] rounded-xl"
-                        onClick={() => setEnvItems(envItems.filter(e => e.id !== item.id))}
-                      >
-                        <Trash2 className="size-[14px]" />
-                      </Button>
+                      <IconAction label={t("play.remove")} onClick={() => setEnvItems(envItems.filter(e => e.id !== item.id))}>
+                        <Trash2 className="size-4" />
+                      </IconAction>
                     </div>
                   ))}
                   <Button
                     type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => setEnvItems([...envItems, { id: crypto.randomUUID(), key: "", value: "" }])}
-                    className="w-full rounded-xl border-dashed border-[#dbe4f1] text-[12px] text-muted-foreground hover:bg-muted/50"
+                    className="w-full border-dashed"
                   >
                     <Plus className="mr-1 size-3.5" /> {t("mcp.addEnv")}
                   </Button>
@@ -323,15 +312,15 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                   type="url"
                   value={url}
                   onChange={(event) => setUrl(event.target.value)}
-                  className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                  className="h-9 text-ui"
                 />
               </div>
 
-              <div className="space-y-3 rounded-2xl border border-[#dbe4f1] bg-[var(--color-surface)] p-4">
+              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
                 <div className="flex items-center justify-between gap-3">
                   <div className="space-y-1">
                     <div className="text-sm font-semibold text-foreground">{t("mcp.customHeaders")}</div>
-                    <p className="text-[12px] text-[var(--color-text-secondary)]">
+                    <p className="text-[12px] text-muted-foreground">
                       {t("mcp.customHeadersHint")}
                     </p>
                   </div>
@@ -346,7 +335,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                           newHeaders[index].key = e.target.value;
                           setHeaderItems(newHeaders);
                         }}
-                        className="h-10 font-mono text-[12px] sm:w-[200px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 font-mono text-ui sm:w-[200px]"
                       />
                       <span className="hidden sm:inline text-muted-foreground">=</span>
                       <Input
@@ -356,40 +345,35 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                           newHeaders[index].value = e.target.value;
                           setHeaderItems(newHeaders);
                         }}
-                        className="h-10 font-mono text-[12px] flex-1 rounded-xl border-[#dbe4f1] bg-[var(--color-surface)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 font-mono text-ui flex-1"
                       />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="size-10 shrink-0 text-muted-foreground hover:bg-[var(--color-error-soft)] hover:text-[var(--color-error)] rounded-xl"
-                        onClick={() => setHeaderItems(headerItems.filter(h => h.id !== item.id))}
-                      >
-                        <Trash2 className="size-[14px]" />
-                      </Button>
+                      <IconAction label={t("play.remove")} onClick={() => setHeaderItems(headerItems.filter(h => h.id !== item.id))}>
+                        <Trash2 className="size-4" />
+                      </IconAction>
                     </div>
                   ))}
                   <Button
                     type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => setHeaderItems([...headerItems, { id: crypto.randomUUID(), key: "", value: "" }])}
-                    className="w-full rounded-xl border-dashed border-[#dbe4f1] text-[12px] text-muted-foreground hover:bg-muted/50"
+                    className="w-full border-dashed"
                   >
                     <Plus className="mr-1 size-3.5" /> {t("mcp.addHeader")}
                   </Button>
                 </div>
               </div>
 
-              <div className="space-y-3 rounded-2xl border border-[#dbe4f1] bg-[var(--color-surface)] p-4">
+              <div className="space-y-3 rounded-xl border border-border bg-card p-4">
                 <div className="space-y-1">
                   <div className="text-sm font-semibold text-foreground">{t("mcp.authentication")}</div>
-                  <p className="text-[12px] text-[var(--color-text-secondary)]">
+                  <p className="text-[12px] text-muted-foreground">
                     {t("mcp.authenticationHint")}
                   </p>
                 </div>
-                <div className="flex rounded-2xl border border-[#dbe4f1] bg-[var(--color-surface-muted)] p-1 gap-1">
+                <div className="flex rounded-xl border border-border bg-muted p-1 gap-1">
                   {[
-                    { value: "none", label: "None" },
+                    { value: "none", label: t("mcp.auth.none") },
                     { value: "oauth", label: "OAuth" },
                   ].map((option) => {
                     const selected = authMode === option.value;
@@ -399,8 +383,8 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                         className={cn(
                           "flex-1 rounded-xl px-3 py-1.5 text-center text-sm transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           selected
-                            ? "bg-[var(--color-surface)] shadow-[0_2px_8px_rgba(15,23,42,0.08)]"
-                            : "hover:bg-[var(--color-surface)]/60",
+                            ? "bg-card shadow-sm"
+                            : "hover:bg-card/60",
                         )}
                         onClick={() => setAuthMode(option.value as "none" | "oauth")}
                         type="button"
@@ -422,7 +406,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                         id="mcp-client-name"
                         value={clientName}
                         onChange={(event) => setClientName(event.target.value)}
-                        className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface-muted)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 text-ui"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -434,7 +418,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                         value={clientId}
                         onChange={(event) => setClientId(event.target.value)}
                         placeholder={t("mcp.clientIdPlaceholder")}
-                        className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface-muted)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 text-ui"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -446,7 +430,7 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
                         value={scope}
                         onChange={(event) => setScope(event.target.value)}
                         placeholder={t("mcp.scopePlaceholder")}
-                        className="h-10 text-[13px] rounded-xl border-[#dbe4f1] bg-[var(--color-surface-muted)] shadow-[0_1px_4px_rgba(15,23,42,0.04)] focus-visible:border-[var(--color-primary)] focus-visible:ring-0"
+                        className="h-9 text-ui"
                       />
                     </div>
                   </>
@@ -459,27 +443,26 @@ export function McpServerDialog({ initialServer, isOpen, onClose, onSave }: Prop
             <div className="flex items-start gap-2.5 rounded-xl border border-[var(--color-error-soft)] bg-[var(--color-error-soft)] p-3 text-[13px] text-[var(--color-error)]">
               <span className="mt-1.5 flex-none size-1.5 shrink-0 rounded-full bg-[var(--color-error)]" />
               <div className="app-scroll max-h-[120px] flex-1 overflow-y-auto break-all font-mono text-[11px] leading-5">
-                {error}
+                {translateError(error, locale)}
               </div>
             </div>
           ) : null}
 
-          <DialogFooter className="items-center justify-end gap-3 border-t border-[#dbe4f1] pt-4 sm:flex-row">
+          <DialogFooter className="items-center justify-end gap-3 border-t border-border pt-4 sm:flex-row">
             <div className="flex items-center gap-2">
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
+                size="sm"
                 onClick={handleClose}
                 disabled={isSaving}
-                className="rounded-lg text-muted-foreground hover:text-foreground"
               >
                 {t("sidebar.cancel")}
               </Button>
               <Button
                 type="submit"
+                size="sm"
                 disabled={isSaving}
-                className="rounded-lg text-white shadow-none hover:opacity-90"
-                style={{ background: "var(--gradient-action)" }}
               >
                 {isSaving ? (
                   <LoaderCircle className="size-4 animate-spin" />

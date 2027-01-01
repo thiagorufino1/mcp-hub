@@ -12,10 +12,14 @@ function OAuthCallbackContent() {
       error: params.get("error") ?? undefined,
       errorDescription: params.get("error_description") ?? undefined,
       state: params.get("state") ?? undefined,
+      iss: params.get("iss") ?? undefined,
       type: "mcp-oauth-callback",
     };
 
-    window.opener?.postMessage(payload, window.location.origin);
+    // The app cut the opener of this window, so the answer goes through a channel only its origin can read.
+    const channel = new BroadcastChannel("mcp-oauth");
+    channel.postMessage(payload);
+    channel.close();
 
     const timeoutId = window.setTimeout(() => {
       window.close();

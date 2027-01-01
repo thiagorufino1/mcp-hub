@@ -1,0 +1,91 @@
+/** The sentences of the local server, which answers in English, in the other language of the app. */
+const PT: Record<string, string> = {
+  "Content-Type must be application/json.": "O tipo do conteúdo precisa ser application/json.",
+  "Forbidden.": "Acesso negado.",
+  "Invalid OAuth request.": "Pedido de OAuth inválido.",
+  "Open MCP Playground using the link printed in the terminal.": "Abra o MCP Playground pelo link mostrado no terminal.",
+  "The request is too large.": "O pedido é grande demais.",
+  "The server changed while it was being saved. Try again.": "O servidor mudou enquanto era salvo. Tente de novo.",
+  "Unknown model.": "Modelo desconhecido.",
+  "Enable the server before diagnosing it.": "Ative o servidor antes de diagnosticar.",
+  "Invalid mcp.json.": "mcp.json inválido.",
+  "The sign-in answer is from another authorization server.": "A resposta do login veio de outro servidor de autorização.",
+  "The sign-in expired. Try again.": "O login expirou. Tente de novo.",
+  "This model is no longer configured. Add it again.": "Este modelo não está mais configurado. Adicione de novo.",
+  "Unknown MCP server.": "Servidor MCP desconhecido.",
+  "Unknown or disabled MCP server.": "Servidor MCP desconhecido ou desativado.",
+  "Blocked unsafe OAuth authorization URL.": "Endereço de autorização OAuth inseguro, bloqueado.",
+  "OAuth flow timed out.": "O login OAuth demorou demais.",
+  "OAuth popup closed before authorization completed.": "A janela de login foi fechada antes de autorizar.",
+  "Popup blocked. Allow popups and try again.": "A janela de login foi bloqueada. Permita pop-ups e tente de novo.",
+  "Enable the server before inspecting it.": "Ative o servidor antes de inspecionar.",
+  "Enter a valid AWS region, such as us-east-1.": "Informe uma região AWS válida, como us-east-1.",
+  "Enter the key of this model.": "Informe a chave deste modelo.",
+  "Not connected. Connect to the server first.": "Sem conexão. Conecte ao servidor primeiro.",
+  "OAuth callback missing authorization code.": "O retorno do login veio sem o código de autorização.",
+  "OAuth discovery exceeded the redirect limit.": "A descoberta OAuth passou do limite de redirecionamentos.",
+  "OAuth discovery failed. Authorization or token endpoint missing.": "A descoberta OAuth falhou: falta o endereço de autorização ou de token.",
+  "OAuth discovery failed. Server did not advertise any authorization servers.": "A descoberta OAuth falhou: o servidor não informou nenhum servidor de autorização.",
+  "OAuth discovery failed. The server sent an address that is too long.": "A descoberta OAuth falhou: o servidor enviou um endereço longo demais.",
+  "OAuth token exchange failed. Access token missing.": "A troca do token OAuth falhou: não veio o token de acesso.",
+  "Only uploaded files can be attached.": "Só arquivos enviados podem ser anexados.",
+  "The connection changed, so enter the hidden values again.": "A conexão mudou: informe de novo os valores ocultos.",
+  "The destination changed, so enter the key again.": "O destino mudou: informe a chave de novo.",
+  "The file is not valid JSON.": "O arquivo não é um JSON válido.",
+  "The server changed while connecting. Connect again.": "O servidor mudou durante a conexão. Conecte de novo.",
+  "The server or the permission changed during this reply, so it did not run. Ask again.": "O servidor ou a permissão mudou durante a resposta, então nada foi executado. Peça de novo.",
+  "The tool changed since it was shown. Check it again.": "A ferramenta mudou desde que foi mostrada. Confira de novo.",
+  "This approval has expired. Run the tool again.": "Essa aprovação expirou. Execute a ferramenta de novo.",
+  "This approval is unknown or has expired. Run the tool again.": "Essa aprovação é desconhecida ou expirou. Execute a ferramenta de novo.",
+  "Too many redirects from the MCP server.": "O servidor MCP redirecionou vezes demais.",
+  "A tool was turned off while it was waiting for approval. Ask again in a new chat.": "Uma ferramenta foi desativada enquanto esperava aprovação. Peça de novo em uma conversa nova.",
+  "Tool approval denied": "Execução da ferramenta negada",
+  "serverId is required.": "É obrigatório informar o serverId.",
+  "OAuth client registration failed. Configure a server that supports dynamic client registration or use a static client id.":
+    "O registro do cliente OAuth falhou. Use um servidor com registro dinâmico de clientes ou informe um client id fixo.",
+  "The reply of the MCP server is too large.": "A resposta do servidor MCP é grande demais.",
+  "The connection to the MCP server closed.": "A conexão com o servidor MCP foi fechada.",
+  'No servers found. Expected an "mcpServers" object.': 'Nenhum servidor encontrado. Era esperado um objeto "mcpServers".',
+  "OAuth response too large.": "A resposta do OAuth é grande demais.",
+  "Blocked OAuth resource: it is not the address of this MCP server.": "Recurso OAuth bloqueado: não é o endereço deste servidor MCP.",
+  "Blocked OAuth authorization endpoint: only HTTPS or loopback HTTP is allowed.":
+    "Endereço de autorização OAuth bloqueado: só HTTPS, ou HTTP nesta máquina.",
+  "Blocked OAuth issuer: it is not the authorization server the MCP server named.":
+    "Emissor OAuth bloqueado: não é o servidor de autorização que o servidor MCP indicou.",
+  "Blocked OAuth authorization endpoint: it is on another host than its issuer.":
+    "Endereço de autorização OAuth bloqueado: está em um host diferente do emissor.",
+};
+
+const PATTERNS: [RegExp, string][] = [
+  [/^Tool "(.+)" is turned off on server "(.+)"\.$/, 'A ferramenta "$1" está desativada no servidor "$2".'],
+  [/^Attach at most (\d+) files in one message\.$/, "Anexe no máximo $1 arquivos por mensagem."],
+  [/^This provider cannot read images \("(.+)"\)\.$/, 'Este provedor não lê imagens ("$1").'],
+  [/^"(.+)" is not supported\. Attach an image, a PDF or a text file\.$/, '"$1" não é aceito. Anexe uma imagem, um PDF ou um arquivo de texto.'],
+  [/^"(.+)" is larger than (\d+) MB\.$/, '"$1" passa de $2 MB.'],
+  [/^Put the credentials of (.+) in a header, not in the address\.$/, "Coloque a credencial de $1 em um cabeçalho, não no endereço."],
+  [/^Up to (\d+) MCP servers are supported\.$/, "São aceitos até $1 servidores MCP."],
+  [/^Timed out after (\d+) ms\.$/, "Tempo esgotado após $1 ms."],
+  [/^The response is too large to show \((.+) characters\)\.$/, "A resposta é grande demais para mostrar ($1 caracteres)."],
+  [/^"(.+)" is not a valid (.+) file\.$/, '"$1" não é um arquivo $2 válido.'],
+  [/^"(.+)" is not a text file in UTF-8\.$/, '"$1" não é um arquivo de texto em UTF-8.'],
+  [/^"(.+)" could not be read as a PDF\.$/, 'Não foi possível ler "$1" como PDF.'],
+  [/^"(.+)" has no text that can be extracted \(it may be a scan\)\.$/, '"$1" não tem texto que possa ser extraído (pode ser uma digitalização).'],
+  [/^Could not reach (.+) \((.+)\)\. Check that the server is running and the address is right\.$/, "Não foi possível acessar $1 ($2). Confira se o servidor está rodando e se o endereço está certo."],
+  [/^(.+) did not resolve$/, "Não foi possível resolver o nome $1"],
+  [/^Blocked MCP destination (.+)\. Credentials are only sent over HTTP to this machine; use HTTPS\.$/, "Destino MCP $1 bloqueado. Credenciais só vão por HTTP para esta máquina; use HTTPS."],
+  [/^Blocked MCP destination (.+)\.$/, "Destino MCP bloqueado: $1."],
+  [/^Refused a redirect from (.+) to (.+)\. Use the final URL of the MCP server\.$/, "Redirecionamento de $1 para $2 recusado. Use a URL final do servidor MCP."],
+  [/^Invalid arguments: (.+)$/, "Argumentos inválidos: $1"],
+  [/^Blocked OAuth destination (.+?): (.+)\.$/, "Destino OAuth bloqueado, $1: $2."],
+  [/^OAuth request to (.+) was redirected, which is not allowed\.$/, "O pedido OAuth para $1 foi redirecionado, o que não é permitido."],
+  [/^OAuth discovery failed\. Could not read protected resource metadata from (.+)\.$/, "A descoberta OAuth falhou: não foi possível ler os metadados do recurso protegido em $1."],
+  [/^OAuth discovery failed\. Could not read authorization server metadata from (.+)\.$/, "A descoberta OAuth falhou: não foi possível ler os metadados do servidor de autorização em $1."],
+  [/^The connection changed, so enter "(.+)" again\.$/, 'A conexão mudou: informe "$1" de novo.'],
+];
+
+export function translateError(message: string, locale: string): string {
+  if (locale !== "pt-BR") return message;
+  if (PT[message]) return PT[message];
+  const found = PATTERNS.find(([pattern]) => pattern.test(message));
+  return found ? message.replace(found[0], found[1]) : message;
+}

@@ -15,10 +15,10 @@ const shouldOpenBrowser = !args.includes("--no-open");
 
 if (args.includes("--help") || args.includes("-h")) {
   console.log(`
-  mcp-hub - local web UI for MCP servers and LLM chat
+  mcp-playground - local web UI for MCP servers and LLM chat
 
   Usage:
-    npx @thiagorufino/mcp-hub [options]
+    npx @thiagorufino/mcp-playground [options]
 
   Options:
     --port <number>   Port to listen on (default: 3000, auto-increments if taken)
@@ -27,10 +27,10 @@ if (args.includes("--help") || args.includes("-h")) {
     -h, --help        Show this help message
 
   Examples:
-    npx @thiagorufino/mcp-hub
-    npx @thiagorufino/mcp-hub --port 4000
-    npx @thiagorufino/mcp-hub --host localhost --port 3000
-    npx @thiagorufino/mcp-hub --no-open
+    npx @thiagorufino/mcp-playground
+    npx @thiagorufino/mcp-playground --port 4000
+    npx @thiagorufino/mcp-playground --host localhost --port 3000
+    npx @thiagorufino/mcp-playground --no-open
 `);
   process.exit(0);
 }
@@ -42,10 +42,12 @@ const requestedPort =
     : 3000;
 
 const hostFlagIndex = args.indexOf("--host");
-const requestedHost =
+const hostArgument =
   hostFlagIndex !== -1 && args[hostFlagIndex + 1]
     ? args[hostFlagIndex + 1]
     : "127.0.0.1";
+// "localhost" can mean ::1 for the browser and 127.0.0.1 for the server; another program could hold the other one.
+const requestedHost = hostArgument === "localhost" ? "127.0.0.1" : hostArgument;
 
 if (requestedPort === null) {
   console.error("Invalid --port value. Use integer between 1 and 65535.");
@@ -88,7 +90,7 @@ const url = `http://${requestedHost === "::1" ? "[::1]" : requestedHost}:${port}
 const token = randomBytes(32).toString("base64url");
 const appUrl = `${url}/#token=${token}`;
 
-console.log(`\n  mcp-hub starting on ${url} ...\n`);
+console.log(`\n  mcp-playground starting on ${url} ...\n`);
 
 const child = spawn(process.execPath, [serverPath], {
   env: {

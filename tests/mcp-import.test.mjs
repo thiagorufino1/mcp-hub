@@ -74,3 +74,52 @@ for (const [name, text] of [
     assert.throws(() => parseMcpJson(text, []));
   });
 }
+
+import { MCP_EXAMPLE, validateMcpJson } from "../src/lib/mcp-import.ts";
+
+const check = (text, names = []) => validateMcpJson(text, names);
+
+test("empty text is neither valid nor invalid", () => {
+  assert.equal(check("  ").status, "empty");
+});
+
+test("a syntax error says the line and column", () => {
+  const result = check('{\n  "mcpServers": {\n    "a": { "command": "x", }\n  }\n}');
+  assert.equal(result.status, "invalid");
+  assert.equal(result.errors[0].code, "syntax");
+  assert.equal(result.errors[0].line, 3);
+});
+
+for (const [entry, code, field] of [
+  [{}, "missingTarget", "a"],
+  [{ command: "x", url: "http://h/mcp" }, "both", "a"],
+  [{ command: "" }, "command", "a.command"],
+  [{ command: "x", args: [1] }, "args", "a.args"],
+  [{ command: "x", env: { A: 1 } }, "env", "a.env"],
+  [{ url: "http://h/mcp", headers: [] }, "headers", "a.headers"],
+  [{ url: "ftp://h" }, "url", "a.url"],
+  [{ url: "http://h", type: "ws" }, "type", "a.type"],
+  [{ command: "x", type: "sse" }, "typeConflict", "a.type"],
+  [{ url: "http://h", type: "stdio" }, "typeConflict", "a.type"],
+  [null, "notObject", "a"],
+]) {
+  test(`reports ${code} on ${field} for ${JSON.stringify(entry)}`, () => {
+    const result = check(JSON.stringify({ mcpServers: { a: entry } }, null, 2));
+    assert.equal(result.status, "invalid");
+    assert.deepEqual([result.errors[0].code, result.errors[0].field], [code, `mcpServers.${field}`]);
+    assert.ok(result.errors[0].line > 1);
+  });
+}
+
+test("a taken name is valid but announced, never overwritten", () => {
+  const result = check('{"mcpServers":{"a":{"command":"x"}}}', ["a"]);
+  assert.equal(result.status, "valid");
+  assert.deepEqual(result.renamed, [{ from: "a", to: "a (2)" }]);
+});
+
+test("both examples are valid for the importer", () => {
+  for (const example of [MCP_EXAMPLE]) {
+    assert.equal(check(example).status, "valid");
+    assert.equal(parseMcpJson(example, []).servers.length, 1);
+  }
+});
