@@ -35,5 +35,5 @@ export function ProviderLogo({ provider, className, iconClassName, flat = false 
     deepseek: <DeepSeek.Color size={sizePx} />,
   };
 
-  return <span className={cn(shellClassName, className)}>{iconMap[provider]}</span>;
+  return <span aria-hidden className={cn(shellClassName, className)}>{iconMap[provider]}</span>;
 }

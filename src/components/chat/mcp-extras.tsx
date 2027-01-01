@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { translateError } from "@/lib/error-messages";
 import {
   dialogBody,
   dialogContent,
@@ -8,8 +9,6 @@ import {
   dialogHeader,
   dialogTitle,
   field,
-  primaryButton,
-  primaryButtonStyle,
 } from "@/components/chat/mcp-dialog-styles";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
 import { Button } from "@/components/ui/button";
@@ -31,11 +30,11 @@ type Props = {
 };
 
 const chip =
-  "inline-flex max-w-full rounded-full border border-[var(--color-border)] px-2 py-0.5 transition hover:bg-[var(--color-surface-muted)] disabled:opacity-50";
-const chipText = "truncate font-mono text-[10px] leading-4 text-[var(--color-text-secondary)]";
+  "inline-flex max-w-full rounded-lg border border-border px-2.5 py-1 transition hover:bg-muted disabled:opacity-50";
+const chipText = "truncate font-mono text-code text-muted-foreground";
 
 export function McpExtras({ server, onInsertText }: Props) {
-  const { t } = useAppPreferences();
+  const { t, locale } = useAppPreferences();
   const [prompt, setPrompt] = useState<McpDiscoveredPrompt | null>(null);
   const [args, setArgs] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -52,7 +51,7 @@ export function McpExtras({ server, onInsertText }: Props) {
       const response = await apiFetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ server, ...payload }),
+        body: JSON.stringify({ serverId: server.id, ...payload }),
       });
       const data = (await response.json()) as { text?: string; error?: string };
       if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
@@ -72,13 +71,15 @@ export function McpExtras({ server, onInsertText }: Props) {
     else void insert("/api/mcp/prompt", { name: selected.name });
   }
 
-  const missing = prompt?.arguments?.some((arg) => arg.required && !args[arg.name]?.trim()) ?? false;
+  // The server names the arguments, and a name such as "constructor" exists on every object.
+  const typed = (name: string) => (Object.hasOwn(args, name) ? args[name] : "");
+  const missing = prompt?.arguments?.some((arg) => arg.required && !typed(arg.name).trim()) ?? false;
 
   return (
     <div className="mt-2.5 space-y-2">
       {prompts.length > 0 ? (
         <div>
-          <p className="mb-1 text-[11px] text-muted-foreground/60">{t("extras.prompts")}</p>
+          <p className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">{t("extras.prompts")}</p>
           <div className="flex flex-wrap gap-1.5">
             {prompts.map((item) => (
               <button key={item.name} type="button" className={chip} title={item.description} disabled={busy} onClick={() => selectPrompt(item)}>
@@ -91,7 +92,7 @@ export function McpExtras({ server, onInsertText }: Props) {
 
       {resources.length > 0 ? (
         <div>
-          <p className="mb-1 text-[11px] text-muted-foreground/60">{t("extras.resources")}</p>
+          <p className="mb-1 text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">{t("extras.resources")}</p>
           <div className="flex flex-wrap gap-1.5">
             {resources.map((item) => (
               <button
@@ -110,8 +111,8 @@ export function McpExtras({ server, onInsertText }: Props) {
       ) : null}
 
       {error && !prompt ? (
-        <p role="alert" className="text-[11px] text-[var(--color-error)]">
-          {error}
+        <p role="alert" className="text-[11px] text-destructive">
+          {translateError(error, locale)}
         </p>
       ) : null}
 
@@ -131,21 +132,20 @@ export function McpExtras({ server, onInsertText }: Props) {
                 {arg.description ? <span className="ml-2 text-muted-foreground">{arg.description}</span> : null}
                 <input
                   className={`mt-1 ${field}`}
-                  value={args[arg.name] ?? ""}
+                  value={typed(arg.name)}
                   onChange={(event) => setArgs((current) => ({ ...current, [arg.name]: event.target.value }))}
                 />
               </label>
             ))}
             {error ? (
-              <p role="alert" className="text-[12px] text-[var(--color-error)]">
-                {error}
+              <p role="alert" className="text-[12px] text-destructive">
+                {translateError(error, locale)}
               </p>
             ) : null}
           </div>
           <DialogFooter className={dialogFooter}>
             <Button
-              className={primaryButton}
-              style={primaryButtonStyle}
+              size="sm"
               disabled={busy || missing}
               onClick={() => prompt && void insert("/api/mcp/prompt", { name: prompt.name, args })}
             >

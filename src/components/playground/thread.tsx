@@ -8,25 +8,50 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  useAuiEvent,
   useAuiState,
-  type TextMessagePartProps,
 } from "@assistant-ui/react";
-import { memo, type ReactNode } from "react";
+import type { SyntaxHighlighterProps } from "@assistant-ui/react-markdown";
+import { memo, useEffect, useState, type ReactNode } from "react";
 
-import { MarkdownContent } from "@/components/chat/markdown-content";
+import { translateError } from "@/lib/error-messages";
+import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
+import { GenerativeBlock } from "@/components/playground/generative-block";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
-import { Copy, Mic, Plus, RefreshCw, SendHorizontal, Square, X } from "@/components/ui/icons";
+import { IconAction } from "@/components/ui/icon-action";
+import { errorText } from "@/lib/error-text";
+import { prepareReply } from "@/lib/reply-markdown";
+import { summarizeRuns } from "@/lib/session-usage";
+import { cn } from "@/lib/utils";
+import { Check, Copy, Mic, Plus, RefreshCw, SendHorizontal, Square, X } from "@/components/ui/icons";
+import { DICTATION_ERROR_EVENT } from "./dictation";
 import { ToolCard } from "./tool-card";
+import { messageRuns, useTokenText } from "./usage-panel";
 
-const DICTATION_OK_KEY = "mcp-hub-dictation-ok";
 const iconButton = "inline-flex size-8 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground disabled:opacity-40";
 
-const Text = memo(function Text({ text }: TextMessagePartProps) {
-  return <MarkdownContent content={text} />;
+/** A ```ui block of a reply is drawn by Generative UI; while it is still arriving it does not parse yet. */
+function UiBlock({ code }: SyntaxHighlighterProps) {
+  const running = useAuiState((state) => state.part.status?.type === "running");
+  return <GenerativeBlock value={code} open={running} />;
+}
+
+const languages = { ui: { SyntaxHighlighter: UiBlock, CodeHeader: () => null } };
+
+const Text = memo(function Text() {
+  return <MarkdownText preprocess={prepareReply} componentsByLanguage={languages} />;
 });
 
+function Attached() {
+  return (
+    <AttachmentPrimitive.Root className="mb-1 mr-1 inline-flex rounded-md border border-border bg-card px-2 py-1 text-meta">
+      <AttachmentPrimitive.Name />
+    </AttachmentPrimitive.Root>
+  );
+}
+
 function File({ filename }: { filename?: string }) {
-  return <span className="rounded-md border border-border px-2 py-1 text-xs">{filename ?? "file"}</span>;
+  return <span className="rounded-md border border-border px-2 py-1 text-meta">{filename ?? "file"}</span>;
 }
 
 function Image({ image }: { image: string }) {
@@ -38,45 +63,75 @@ function Image({ image }: { image: string }) {
 function UserMessage() {
   return (
     <MessagePrimitive.Root className="flex flex-col items-end gap-1 py-2">
-      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-2 text-sm">
-        <MessagePrimitive.Attachments>{() => <File />}</MessagePrimitive.Attachments>
+      <div className="max-w-[80%] whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-2 text-chat">
+        <MessagePrimitive.Attachments>{() => <Attached />}</MessagePrimitive.Attachments>
         <MessagePrimitive.Parts components={{ Image }} />
       </div>
     </MessagePrimitive.Root>
   );
 }
 
-function Usage() {
-  const metadata = useAuiState((state) => state.message.metadata?.custom) as
-    | { usage?: { totalTokens?: number }; durationMs?: number }
-    | undefined;
-  if (!metadata?.durationMs) return null;
+/** Shown while a reply is on its way: before its first text, and after a tool while the model reads the result. */
+function Thinking({ status }: { status: { type: string } }) {
+  const { t } = useAppPreferences();
+  if (status.type !== "running") return null;
   return (
-    <span className="text-xs text-muted-foreground">
-      {metadata.usage?.totalTokens ? `${metadata.usage.totalTokens} tokens · ` : ""}
-      {(metadata.durationMs / 1000).toFixed(1)} s
+    <div role="status" className="flex items-center gap-2 py-1 text-ui text-muted-foreground" data-thinking>
+      <span className="flex gap-1" aria-hidden>
+        {[0, 150, 300].map((delay) => (
+          <span key={delay} className="size-1.5 animate-pulse rounded-full bg-muted-foreground motion-reduce:animate-none" style={{ animationDelay: `${delay}ms` }} />
+        ))}
+      </span>
+      {t("play.thinking")}
+    </div>
+  );
+}
+
+function Usage() {
+  const tokenText = useTokenText();
+  const runs = messageRuns(useAuiState((state) => state.message.metadata?.custom));
+  const running = useAuiState((state) => state.message.status?.type === "running");
+  if (!runs || running) return null;
+  const summary = summarizeRuns(runs);
+  return (
+    <span className="mr-1 text-meta tabular-nums text-muted-foreground" data-usage>
+      {tokenText(summary, false)}
+      {summary.durationMs > 0 && ` · ${(summary.durationMs / 1000).toFixed(1)} s`}
     </span>
   );
 }
 
+/** The error of a reply as a sentence, not as the JSON that carried it. */
+function ErrorMessage() {
+  const { locale } = useAppPreferences();
+  const error = useAuiState((state) => (state.message.status?.type === "incomplete" ? state.message.status.error : undefined));
+  return <ErrorPrimitive.Message>{error === undefined ? null : translateError(errorText(error), locale)}</ErrorPrimitive.Message>;
+}
+
 function AssistantMessage() {
   const { t } = useAppPreferences();
+  const copied = useAuiState((state) => state.message.isCopied);
   return (
-    <MessagePrimitive.Root className="py-2 text-sm">
-      <MessagePrimitive.Parts components={{ Text, Image, File, tools: { Fallback: ToolCard } }} />
+    <MessagePrimitive.Root className="py-2 text-chat">
+      <MessagePrimitive.Parts components={{ Text, Image, File, Empty: Thinking, tools: { Fallback: ToolCard } }} />
       <MessagePrimitive.Error>
         <ErrorPrimitive.Root role="alert" className="rounded-lg border border-destructive px-3 py-2 text-destructive">
-          <ErrorPrimitive.Message />
+          <ErrorMessage />
         </ErrorPrimitive.Root>
       </MessagePrimitive.Error>
-      <div className="mt-1 flex items-center gap-1">
+      {/* The height stays when the actions hide during a reply: a shift stops the auto scroll. */}
+      <div className="mt-1 flex min-h-8 items-center gap-1">
         <Usage />
         <ActionBarPrimitive.Root hideWhenRunning className="flex">
-          <ActionBarPrimitive.Copy className={iconButton} aria-label={t("play.copy")} title={t("play.copy")}>
-            <Copy className="size-4" />
+          <ActionBarPrimitive.Copy asChild>
+            <IconAction label={t(copied ? "play.copied" : "play.copy")}>
+              {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+            </IconAction>
           </ActionBarPrimitive.Copy>
-          <ActionBarPrimitive.Reload className={iconButton} aria-label={t("play.regenerate")} title={t("play.regenerate")}>
-            <RefreshCw className="size-4" />
+          <ActionBarPrimitive.Reload asChild>
+            <IconAction label={t("play.regenerate")}>
+              <RefreshCw className="size-4" />
+            </IconAction>
           </ActionBarPrimitive.Reload>
         </ActionBarPrimitive.Root>
       </div>
@@ -84,16 +139,35 @@ function AssistantMessage() {
   );
 }
 
-function Composer({ disabled, toolbar }: { disabled: boolean; toolbar: ReactNode }) {
+function Composer({ disabled, toolbar, dictationSupported }: { disabled: boolean; toolbar: ReactNode; dictationSupported: boolean }) {
   const { t } = useAppPreferences();
+  // Failures of attaching a file or of dictation, shown above the message box.
+  const [problem, setProblem] = useState<string | null>(null);
+  useAuiEvent("composer.attachmentAddError", (event) => setProblem(event.message));
+  useEffect(() => {
+    const onError = (event: Event) => {
+      const code = (event as CustomEvent<string>).detail;
+      setProblem(t(code === "not-allowed" || code === "service-not-allowed" ? "dictation.denied" : code === "network" ? "dictation.network" : "dictation.failed"));
+    };
+    window.addEventListener(DICTATION_ERROR_EVENT, onError);
+    return () => window.removeEventListener(DICTATION_ERROR_EVENT, onError);
+  }, [t]);
 
   return (
     <ComposerPrimitive.Root className="mx-auto w-full max-w-3xl">
-      <ComposerPrimitive.AttachmentDropzone className="rounded-[20px] border border-border bg-card p-3 shadow-sm focus-within:ring-2 focus-within:ring-ring data-[dragging=true]:border-primary">
+      {problem && (
+        <div role="alert" className="mb-2 flex items-start gap-2 rounded-lg border border-destructive px-3 py-2 text-ui text-destructive">
+          <span className="min-w-0 flex-1 break-words">{problem}</span>
+          <button type="button" aria-label={t("play.close")} onClick={() => setProblem(null)}>
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
+      <ComposerPrimitive.AttachmentDropzone className="rounded-[20px] border border-border bg-card p-3 shadow-sm focus-within:border-ring focus-within:ring-1 focus-within:ring-ring data-[dragging=true]:border-primary">
         <div className="flex flex-wrap gap-2 empty:hidden">
           <ComposerPrimitive.Attachments>
             {() => (
-              <AttachmentPrimitive.Root className="mb-2 flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs">
+              <AttachmentPrimitive.Root className="mb-2 flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-meta">
                 <AttachmentPrimitive.Name />
                 <AttachmentPrimitive.Remove aria-label={t("play.removeAttachment")}>
                   <X className="size-3" />
@@ -108,7 +182,7 @@ function Composer({ disabled, toolbar }: { disabled: boolean; toolbar: ReactNode
           disabled={disabled}
           placeholder={disabled ? t("play.addModel") : t("play.placeholder")}
           aria-label={t("play.placeholder")}
-          className="w-full resize-none bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground"
+          className="w-full resize-none bg-transparent px-1 text-chat outline-none placeholder:text-muted-foreground focus-visible:outline-none"
         />
         <div className="mt-2 flex items-center gap-1">
           <ComposerPrimitive.AddAttachment className={iconButton} aria-label={t("play.attach")} title={t("play.attach")}>
@@ -118,21 +192,18 @@ function Composer({ disabled, toolbar }: { disabled: boolean; toolbar: ReactNode
           {toolbar}
           <span className="flex-1" />
           <AuiIf condition={(state) => state.composer.dictation == null}>
-            <ComposerPrimitive.Dictate
-              className={iconButton}
-              aria-label={t("play.dictate")}
-              title={t("play.dictate")}
-              onClick={(event) => {
-                if (localStorage.getItem(DICTATION_OK_KEY)) return;
-                if (window.confirm(t("play.dictateNotice"))) localStorage.setItem(DICTATION_OK_KEY, "1");
-                else event.preventDefault();
-              }}
-            >
-              <Mic className="size-[18px]" />
-            </ComposerPrimitive.Dictate>
+            {dictationSupported && (
+              <ComposerPrimitive.Dictate className={iconButton} aria-label={t("play.dictate")} title={t("play.dictate")} onClick={() => setProblem(null)}>
+                <Mic className="size-[18px]" />
+              </ComposerPrimitive.Dictate>
+            )}
           </AuiIf>
           <AuiIf condition={(state) => state.composer.dictation != null}>
-            <ComposerPrimitive.StopDictation className={iconButton} aria-label={t("play.stop")}>
+            <span role="status" className="flex items-center gap-1.5 text-meta text-muted-foreground">
+              <span className="size-2 animate-pulse rounded-full bg-destructive" />
+              {t("dictation.listening")}
+            </span>
+            <ComposerPrimitive.StopDictation className={iconButton} aria-label={t("dictation.stop")} title={t("dictation.stop")}>
               <Square className="size-4 text-destructive" />
             </ComposerPrimitive.StopDictation>
           </AuiIf>
@@ -161,22 +232,27 @@ function Composer({ disabled, toolbar }: { disabled: boolean; toolbar: ReactNode
   );
 }
 
-export function Thread({ disabled, header, toolbar }: { disabled: boolean; header: ReactNode; toolbar: ReactNode }) {
+export function Thread({ disabled, header, toolbar, dictationSupported }: { disabled: boolean; header: ReactNode; toolbar: ReactNode; dictationSupported: boolean }) {
   const { t } = useAppPreferences();
+  const empty = useAuiState((state) => state.thread.isEmpty);
+  // Two growing spacers center the empty screen; shrinking them slides the composer to the bottom
+  // without remounting it, so typed text and focus stay.
+  const spacer = <div aria-hidden className={cn("shrink basis-0 transition-[flex-grow] duration-200", empty ? "grow" : "grow-0")} />;
 
   return (
     <ThreadPrimitive.Root className="flex h-full min-w-0 flex-1 flex-col">
-      <ThreadPrimitive.Viewport className="app-scroll flex-1 overflow-y-auto px-4">
+      {spacer}
+      <ThreadPrimitive.Viewport className={cn("app-scroll min-h-0 overflow-y-auto px-4 transition-[flex-grow] duration-200", empty ? "grow-0" : "grow basis-0")}>
         <div className="mx-auto w-full max-w-3xl py-4">
           <AuiIf condition={(state) => state.thread.isEmpty}>
-            <h1 className="pt-[18vh] text-center text-2xl font-semibold">{t("play.hello")}</h1>
+            <h1 className="text-center text-hello font-semibold">{t("play.hello")}</h1>
           </AuiIf>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
         </div>
       </ThreadPrimitive.Viewport>
-      <div className="space-y-2 px-4 pb-4">
+      <div className="space-y-2 px-4 pb-4 pt-3">
         <div className="mx-auto flex w-full max-w-3xl items-center gap-2">{header}</div>
-        <Composer disabled={disabled} toolbar={toolbar} />
+        <Composer disabled={disabled} toolbar={toolbar} dictationSupported={dictationSupported} />
         <AuiIf condition={(state) => state.thread.isEmpty}>
           <div className="mx-auto flex max-w-3xl flex-wrap justify-center gap-2">
             {(["play.listTools", "play.tryTool", "play.chart"] as const).map((key) => (
@@ -184,7 +260,7 @@ export function Thread({ disabled, header, toolbar }: { disabled: boolean; heade
                 key={key}
                 prompt={t(key)}
                 send={false}
-                className="rounded-full border border-border px-3 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="rounded-full border border-border bg-card px-3 py-1 text-ui text-muted-foreground hover:bg-muted hover:text-foreground"
               >
                 {t(key)}
               </ThreadPrimitive.Suggestion>
@@ -192,6 +268,7 @@ export function Thread({ disabled, header, toolbar }: { disabled: boolean; heade
           </div>
         </AuiIf>
       </div>
+      {spacer}
     </ThreadPrimitive.Root>
   );
 }

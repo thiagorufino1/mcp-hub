@@ -1,57 +1,65 @@
 "use client";
 
 import { AssistantChatTransport, useChatRuntime } from "@assistant-ui/ai-sdk";
-import {
-  AssistantRuntimeProvider,
-  CompositeAttachmentAdapter,
-  SimpleImageAttachmentAdapter,
-  SimpleTextAttachmentAdapter,
-  WebSpeechDictationAdapter,
-} from "@assistant-ui/react";
+import { AssistantRuntimeProvider, useAuiState } from "@assistant-ui/react";
 import { lastAssistantMessageIsCompleteWithApprovalResponses } from "ai";
-import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 
-import { LlmConfigSection } from "@/components/chat/llm-config-section";
-import { SystemPromptSection, type SystemPrompt } from "@/components/chat/system-prompt-section";
+import type { SystemPrompt } from "@/components/chat/system-prompt-section";
+import { InspectorPage } from "@/components/mcp-inspector/inspector-page";
 import { useAppPreferences } from "@/components/providers/app-preferences-provider";
-import { useTheme } from "@/components/providers/theme-provider";
+import { ProviderLogo } from "@/components/setup/provider-logo";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuSeparator,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Activity, Boxes, Cable, ChevronDown, MessageSquarePlus, Settings, Sparkles, Wrench, X } from "@/components/ui/icons";
+import { Activity, Brain, ChevronDown, FileText, Plug, Wrench, X } from "@/components/ui/icons";
 import { useMcpServers } from "@/hooks/use-mcp-servers";
-import { apiFetch } from "@/lib/api-client";
-import { migrateLocalJsonToSession, SESSION_LLM_CONFIG_KEY, writeSessionJson } from "@/lib/client-storage";
-import { policyKey, toolFingerprint, toolFunctionName, type ToolPolicies, type ToolPolicy } from "@/lib/tool-policy";
+import { apiFetch, UNAUTHORIZED_EVENT } from "@/lib/api-client";
+import { forgetOldSecrets, readSessionJson, writeSessionJson } from "@/lib/client-storage";
+import { mcpHealth, serverStatus } from "@/lib/mcp-health";
+import { modelName } from "@/lib/model-configs";
+import { recordRuns, type Runs } from "@/lib/session-usage";
+import { isToolEnabled, policyKey, toolFingerprint, toolFunctionName, type ToolPolicy } from "@/lib/tool-policy";
 import { cn } from "@/lib/utils";
-import { LEGACY_LLM_CONFIG_STORAGE_KEY, type LLMConfig } from "@/types/llm-config";
 import type { McpDiscoveredTool, McpServerConfig } from "@/types/mcp";
 
+import { BackupPanel } from "./backup-panel";
+import { AboutPanel } from "./about-panel";
+import { AppHeader } from "./app-header";
+import { createFileAttachments } from "./attachments";
+import { createDictation } from "./dictation";
 import { Inspector } from "./inspector";
-import { McpPanel, statusColor } from "./mcp-panel";
+import { ManagerDialog } from "./manager-dialog";
+import { McpManager } from "./mcp-manager";
+import { ModelsManager } from "./models-manager";
+import { PromptPanel } from "./prompt-panel";
+import { STATUS_DOT } from "./server-status";
+import { PANEL_TITLES, Sidebar, type Panel, type View } from "./sidebar";
 import { Thread } from "./thread";
 import { ToolContext } from "./tool-card";
 import type { ToolRef } from "./types";
+import { UsageDashboard } from "./usage-dashboard";
+import { useModels } from "./use-models";
+import { CopyConversation, SessionTokens, UsageTracker } from "./usage-panel";
 
-const POLICY_KEY = "mcp-hub-tool-policies";
 const PROMPT_KEY = "ai-chat-custom-prompt";
-/** What the next request carries. The transport is created once and reads it when sending. */
+const SKIPPED_KEY = "mcp-hub-chat-skipped-servers";
+
+/** What the next request carries: ids and the prompt. The transport is created once and reads it when sending. */
 function createRequestStore() {
   let body: Record<string, unknown> = {};
-  let toolPolicies: ToolPolicies = {};
   return {
     setBody: (next: Record<string, unknown>) => void (body = next),
-    setPolicies: (next: ToolPolicies) => void (toolPolicies = next),
-    policies: () => toolPolicies,
-    read: () => ({ ...body, toolPolicies }),
+    read: () => body,
   };
 }
-
-type Panel = "mcp" | "models" | "settings" | null;
 
 function readJson<T>(key: string): T | null {
   try {
@@ -62,91 +70,135 @@ function readJson<T>(key: string): T | null {
 }
 
 export function PlaygroundShell() {
-  const { locale, setLocale, t } = useAppPreferences();
-  const { theme, setTheme } = useTheme();
+  const { locale, t } = useAppPreferences();
   const mcp = useMcpServers();
-  const [panel, setPanel] = useState<Panel>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [view, setView] = useState<View>("chat");
+  // Mounted on the first visit and then only hidden, so neither screen loses what is on it.
+  const [visited, setVisited] = useState(false);
+  const showView = useCallback((next: View) => {
+    setView(next);
+    if (next === "inspector") setVisited(true);
+  }, []);
+  const [runs, setRuns] = useState<Runs>({});
+  const addRuns = useCallback((seen: Runs) => setRuns((current) => recordRuns(current, seen)), []);
   const [inspecting, setInspecting] = useState(false);
-  const [llmConfig, setLlmConfig] = useState<LLMConfig | null>(null);
-  const [policies, setPolicies] = useState<ToolPolicies>({});
+  const models = useModels({ failed: t("sidebar.testFailed"), network: t("sidebar.networkError") });
+  const { selected } = models;
+  // Enabled servers take part in the chat unless unchecked here.
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [locked, setLocked] = useState(false);
   const [prompts, setPrompts] = useState<SystemPrompt[]>([]);
   const [activePromptId, setActivePromptId] = useState<string | null>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
 
   // Browser storage is only available after mount, so this state cannot start filled.
   useEffect(() => {
-    try {
-      setLlmConfig(migrateLocalJsonToSession<LLMConfig>(LEGACY_LLM_CONFIG_STORAGE_KEY, SESSION_LLM_CONFIG_KEY) ?? null);
-      setPolicies(readJson<ToolPolicies>(POLICY_KEY) ?? {});
-      const stored = readJson<{ prompts?: SystemPrompt[]; activeId?: string | null }>(PROMPT_KEY);
-      setPrompts(stored?.prompts ?? []);
-      setActivePromptId(stored?.activeId ?? null);
-    } catch {
-      // Corrupted config: the user sets it up again.
-    } finally {
-      setIsLoaded(true);
-    }
-  }, []);
-
-  const changeModel = useCallback((config: LLMConfig | null) => {
-    setLlmConfig(config);
-    writeSessionJson(SESSION_LLM_CONFIG_KEY, config);
+    forgetOldSecrets();
+    setSkipped(readSessionJson<string[]>(SKIPPED_KEY) ?? []);
+    const stored = readJson<{ prompts?: SystemPrompt[]; activeId?: string | null }>(PROMPT_KEY);
+    setPrompts(stored?.prompts ?? []);
+    setActivePromptId(stored?.activeId ?? null);
+    const lock = () => setLocked(true);
+    window.addEventListener(UNAUTHORIZED_EVENT, lock);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, lock);
   }, []);
 
   const [store] = useState(createRequestStore);
+  const { policies, setPolicy } = mcp;
 
-  const savePolicy = useCallback((server: McpServerConfig, tool: McpDiscoveredTool, policy: ToolPolicy) => {
-    const next = { ...store.policies(), [policyKey(server.id, tool.name)]: { policy, fingerprint: toolFingerprint(tool) } };
-    // Updated at once: an approval sent right after this click must already carry it.
-    store.setPolicies(next);
-    localStorage.setItem(POLICY_KEY, JSON.stringify(next));
-    setPolicies(next);
-  }, [store]);
+  const savePolicy = useCallback(
+    (server: McpServerConfig, tool: McpDiscoveredTool, policy: ToolPolicy) => setPolicy(server.id, tool.name, { policy, fingerprint: toolFingerprint(tool) }),
+    [setPolicy],
+  );
+  const saveGroupPolicy = useCallback(
+    (server: McpServerConfig, tools: McpDiscoveredTool[], policy: ToolPolicy) => void setPolicy(server.id, tools.map((tool) => tool.name), { policy }),
+    [setPolicy],
+  );
+  const setToolEnabled = useCallback(
+    (server: McpServerConfig, tool: McpDiscoveredTool, enabled: boolean) => void setPolicy(server.id, tool.name, { enabled }),
+    [setPolicy],
+  );
 
+  const inChat = useMemo(() => mcp.mcpServers.filter((server) => server.enabled && !skipped.includes(server.id)), [mcp.mcpServers, skipped]);
+  const chooseServers = (next: string[]) => {
+    setSkipped(next);
+    writeSessionJson(SKIPPED_KEY, next);
+  };
+
+  const serverIds = useMemo(() => inChat.map((server) => server.id), [inChat]);
   useEffect(() => {
-    store.setPolicies(policies);
     store.setBody({
-      llmConfig,
-      mcpServers: mcp.mcpServers,
+      modelId: selected?.id ?? "",
+      serverIds,
+      locale,
       customPrompt: prompts.find((prompt) => prompt.id === activePromptId)?.content || undefined,
     });
-  }, [activePromptId, llmConfig, mcp.mcpServers, policies, prompts, store]);
+  }, [activePromptId, selected, serverIds, prompts, locale, store]);
 
   const [transport] = useState(
     () =>
       new AssistantChatTransport({
-        api: "/api/chat/ui",
+        api: "/api/chat",
         fetch: ((input: RequestInfo | URL, init?: RequestInit) => apiFetch(String(input), init)) as typeof fetch,
         body: store.read,
       }),
   );
-  const [adapters] = useState(() => ({
-    attachments: new CompositeAttachmentAdapter([new SimpleImageAttachmentAdapter(), new SimpleTextAttachmentAdapter()]),
-    dictation:
-      typeof window !== "undefined" && WebSpeechDictationAdapter.isSupported() ? new WebSpeechDictationAdapter() : undefined,
-  }));
+  // The adapters are created once, so they read the current language through this.
+  const words = useRef({ locale, unsupported: "", tooLarge: "", tooMany: "" });
+  useEffect(() => {
+    words.current = { locale, unsupported: t("attach.unsupported"), tooLarge: t("attach.tooLarge"), tooMany: t("attach.tooMany") };
+  }, [locale, t]);
+  const attached = useRef(0);
+  const [adapters] = useState(() => {
+    const dictation = createDictation(() => words.current.locale);
+    return {
+      attachments: createFileAttachments(
+        {
+          get unsupported() { return words.current.unsupported; },
+          get tooLarge() { return words.current.tooLarge; },
+          get tooMany() { return words.current.tooMany; },
+        },
+        () => attached.current,
+      ),
+      dictation,
+    };
+  });
+  // Only the browser knows if it can dictate, so the server render assumes it cannot.
+  const dictationSupported = useSyncExternalStore(
+    () => () => undefined,
+    () => Boolean(adapters.dictation),
+    () => false,
+  );
   const runtime = useChatRuntime({
     transport,
     adapters,
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithApprovalResponses,
+    // A reply can save a permission ("always allow"), which the screen then has to show.
+    onFinish: () => void mcp.refresh().catch(() => undefined),
   });
 
   const tools = useMemo(
     () =>
       new Map<string, ToolRef>(
         mcp.mcpServers.flatMap((server) =>
-          server.tools.map((tool) => [toolFunctionName(server.id, tool.name), { server, tool }] as const),
+          server.tools.map((tool) => [toolFunctionName(server, tool.name, mcp.mcpServers), { server, tool }] as const),
         ),
       ),
     [mcp.mcpServers],
   );
-  const toolContext = useMemo(
-    () => ({
-      lookup: (name: string) => tools.get(name),
-      alwaysAllow: (ref: ToolRef) => savePolicy(ref.server, ref.tool, "allow"),
-    }),
-    [savePolicy, tools],
-  );
+  const toolContext = useMemo(() => ({ lookup: (name: string) => tools.get(name) }), [tools]);
+
+  // Changed in another tab: this one stops sending what was removed there, and does not write it back.
+  useEffect(() => {
+    const reload = (event: StorageEvent) => {
+      if (event.key !== PROMPT_KEY && event.key !== null) return;
+      const stored = readJson<{ prompts?: SystemPrompt[]; activeId?: string | null }>(PROMPT_KEY);
+      setPrompts(stored?.prompts ?? []);
+      setActivePromptId(stored?.activeId ?? null);
+    };
+    window.addEventListener("storage", reload);
+    return () => window.removeEventListener("storage", reload);
+  }, []);
 
   function savePrompts(next: SystemPrompt[], activeId: string | null) {
     setPrompts(next);
@@ -154,119 +206,168 @@ export function PlaygroundShell() {
     localStorage.setItem(PROMPT_KEY, JSON.stringify({ prompts: next, activeId }));
   }
 
-  const enabled = mcp.mcpServers.filter((server) => server.enabled);
-  const connected = enabled.filter((server) => server.connectionStatus === "connected");
-  const toolCount = connected.reduce((total, server) => total + server.tools.length, 0);
-  const pill = "inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs hover:bg-muted";
-
-  const railButton = (id: Exclude<Panel, null>, label: string, icon: ReactNode) => (
-    <button
-      type="button"
-      aria-label={label}
-      title={label}
-      aria-pressed={panel === id}
-      onClick={() => setPanel((current) => (current === id ? null : id))}
-      className={cn("inline-flex size-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground", panel === id && "bg-muted text-foreground")}
-    >
-      {icon}
-    </button>
-  );
+  const eligible = mcp.mcpServers.filter((server) => server.enabled);
+  const toolCount = inChat
+    .filter((server) => server.connectionStatus === "connected")
+    .reduce((total, server) => total + server.tools.filter((tool) => isToolEnabled(policies[policyKey(server.id, tool.name)])).length, 0);
+  const activePrompt = prompts.find((prompt) => prompt.id === activePromptId)?.content;
+  const health = mcpHealth(inChat);
+  const healthColor = { off: "bg-muted-foreground/40", ok: "bg-[var(--color-success)]", pending: "bg-[var(--color-warning)]", error: "bg-destructive" }[health];
+  const close = () => setPanel(null);
+  const window_ = panel && {
+    models: { description: t("models.description") },
+    prompt: { description: t("sidebar.promptDialogDescription") },
+    mcp: { description: t("mcp.managerDescription") },
+    usage: { description: t("usage.description") },
+    backup: { description: t("backup.description") },
+    about: { description: t("about.description") },
+  }[panel];
+  const pill = "inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 text-ui text-muted-foreground transition-colors hover:bg-muted hover:text-foreground aria-pressed:bg-muted aria-pressed:text-foreground";
+  const contextButton = "inline-flex h-7 items-center gap-1.5 rounded-md px-2 text-meta tabular-nums text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ToolContext.Provider value={toolContext}>
-        <div className="flex h-[100dvh] overflow-hidden bg-background text-foreground">
-          <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-card py-2">
-            <button
-              type="button"
-              aria-label={t("play.newChat")}
-              title={t("play.newChat")}
-              onClick={() => runtime.thread.reset()}
-              className="inline-flex size-10 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              <MessageSquarePlus className="size-5" />
-            </button>
-            {railButton("mcp", t("play.mcp"), <Cable className="size-5" />)}
-            {railButton("models", t("play.models"), <Sparkles className="size-5" />)}
-            <span className="flex-1" />
-            {railButton("settings", t("play.settings"), <Settings className="size-5" />)}
-          </nav>
+        <UsageTracker onRuns={addRuns} />
+        <AttachmentCount countRef={attached} />
+        <div className="playground flex h-[100dvh] flex-col overflow-hidden bg-background text-ui text-foreground">
+          <AppHeader />
+          {locked && (
+            <p role="alert" className="border-b border-destructive px-3 py-2 text-center text-ui text-destructive">
+              {t("auth.locked")}
+            </p>
+          )}
+          <div className="flex min-h-0 flex-1">
+          <Sidebar view={view} onView={showView} panel={panel} onPanel={setPanel} onNewChat={() => void runtime.threads.switchToNewThread()} />
 
-          {panel && (
-            <aside className="app-scroll w-80 shrink-0 overflow-y-auto border-r border-border bg-card p-3">
-              <PanelHeader title={t(panel === "mcp" ? "play.mcp" : panel === "models" ? "play.models" : "play.settings")} onClose={() => setPanel(null)} />
+          <div className="relative flex min-w-0 flex-1">
+          {panel && window_ && (
+            <ManagerDialog key={panel} title={t(PANEL_TITLES[panel])} onClose={close} {...window_}>
+              {panel === "prompt" && <PromptPanel prompts={prompts} activePromptId={activePromptId} onSave={savePrompts} />}
+              {panel === "models" && <ModelsManager models={models} />}
               {panel === "mcp" && (
-                <McpPanel
+                <McpManager
                   mcp={mcp}
                   policies={policies}
                   onPolicy={savePolicy}
-                  onInsertText={(text) => runtime.thread.composer.setText(text)}
+                  onGroupPolicy={saveGroupPolicy}
+                  onToolEnabled={setToolEnabled}
+                  onInsertText={(text) => {
+                    runtime.thread.composer.setText(text);
+                    showView("chat");
+                    close();
+                  }}
                 />
               )}
-              {panel === "models" && (
-                <LlmConfigSection value={llmConfig} onChange={changeModel} usageTotals={{}} usageState="idle" />
+              {panel === "usage" && <UsageDashboard runs={runs} />}
+              {panel === "backup" && (
+                <BackupPanel
+                  prompts={prompts}
+                  activePromptId={activePromptId}
+                  onPrompts={savePrompts}
+                  onRestored={() => {
+                    void models.refresh();
+                    void mcp.refresh();
+                  }}
+                />
               )}
-              {panel === "settings" && (
-                <div className="space-y-3 text-sm">
-                  <label className="flex items-center justify-between gap-2">
-                    {t("theme.label")}
-                    <select value={theme} onChange={(event) => setTheme(event.target.value as typeof theme)} className="rounded-md border border-border bg-card px-2 py-1">
-                      <option value="light">{t("theme.light")}</option>
-                      <option value="dark">{t("theme.dark")}</option>
-                      <option value="system">{t("theme.system")}</option>
-                    </select>
-                  </label>
-                  <label className="flex items-center justify-between gap-2">
-                    {t("language.label")}
-                    <select value={locale} onChange={(event) => setLocale(event.target.value as typeof locale)} className="rounded-md border border-border bg-card px-2 py-1">
-                      <option value="pt-BR">{t("language.pt")}</option>
-                      <option value="en">{t("language.en")}</option>
-                    </select>
-                  </label>
-                  <SystemPromptSection
-                    prompts={prompts}
-                    activePromptId={activePromptId}
-                    onAdd={(prompt) => savePrompts([...prompts, prompt], prompt.id)}
-                    onEdit={(prompt) => savePrompts(prompts.map((item) => (item.id === prompt.id ? prompt : item)), activePromptId ?? prompt.id)}
-                    onDelete={(id) => savePrompts(prompts.filter((item) => item.id !== id), activePromptId === id ? null : activePromptId)}
-                    onSelect={(id) => savePrompts(prompts, id)}
-                  />
-                  <Link href="/chat" className="block text-xs underline">
-                    {t("play.classic")}
-                  </Link>
-                </div>
-              )}
-            </aside>
+              {panel === "about" && <AboutPanel />}
+            </ManagerDialog>
           )}
 
-          <main className="flex min-w-0 flex-1">
+          {visited && (
+            <div className={cn("flex min-w-0 flex-1", view !== "inspector" && "hidden")}>
+              <InspectorPage mcp={mcp} policies={policies} onPolicy={savePolicy} onManage={() => setPanel("mcp")} />
+            </div>
+          )}
+
+          <div className={cn("flex min-w-0 flex-1", view !== "chat" && "hidden")}>
+          <div className="flex min-w-0 flex-1 flex-col">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
+            <button type="button" className={contextButton} onClick={() => setPanel("prompt")}>
+              <FileText className="size-4" />
+              {t(activePrompt ? "play.promptOn" : "play.promptOff")}
+              {activePrompt && <span className="size-1.5 rounded-full bg-[var(--color-success)]" />}
+            </button>
+            <div className="flex items-center gap-1">
+              <SessionTokens runs={runs} className={contextButton} onClick={() => setPanel("usage")} />
+              <CopyConversation />
+            </div>
+          </div>
+
+          <main className="flex min-h-0 min-w-0 flex-1">
             <Thread
-              disabled={isLoaded && !llmConfig}
+              disabled={models.isLoaded && !selected}
+              dictationSupported={dictationSupported}
               header={
                 <>
-                  <button type="button" className={pill} onClick={() => setPanel("models")}>
-                    <Sparkles className="size-4" />
-                    {llmConfig ? modelName(llmConfig) : t("play.noModel")}
-                  </button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger className={pill}>
-                      <Boxes className="size-4" />
-                      MCP {connected.length}/{mcp.mcpServers.length}
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger className={pill} aria-label={`${t("models.select")}: ${models.selected?.name ?? t("play.noModel")}`}>
+                      {models.selected ? (
+                        <ProviderLogo provider={models.selected.config.provider} className="size-4 rounded-none border-0 bg-transparent shadow-none dark:shadow-none" iconClassName="size-4" />
+                      ) : (
+                        <Brain className="size-4" />
+                      )}
+                      <span className="max-w-48 truncate">{models.selected ? models.selected.name : t("play.noModel")}</span>
                       <ChevronDown className="size-3" />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="min-w-56">
-                      {mcp.mcpServers.length === 0 && <p className="px-2 py-1 text-xs">{t("play.noServers")}</p>}
-                      {mcp.mcpServers.map((server) => (
+                    <DropdownMenuContent side="top" align="start" sideOffset={6} className="min-w-60">
+                      <DropdownMenuRadioGroup value={models.selectedId ?? ""} onValueChange={models.select}>
+                        {models.entries.map((entry) => (
+                          <DropdownMenuRadioItem key={entry.id} value={entry.id} className="gap-2 text-ui">
+                            <ProviderLogo provider={entry.config.provider} className="size-4 rounded-none border-0 bg-transparent shadow-none dark:shadow-none" iconClassName="size-4" />
+                            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                            <span className="ml-3 max-w-32 truncate text-meta text-muted-foreground">
+                              {modelName(entry.config)}
+                            </span>
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
+                      {models.entries.length > 0 && <DropdownMenuSeparator />}
+                      <DropdownMenuItem className="text-ui" onSelect={() => setPanel("models")}>
+                        {t("models.manage")}
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <DropdownMenu modal={false}>
+                    <DropdownMenuTrigger className={pill} aria-label={`MCP ${inChat.length}/${eligible.length}, ${t(`play.mcpHealth.${health}`)}`} title={t(`play.mcpHealth.${health}`)}>
+                      <Plug className="size-4" />
+                      MCP {inChat.length}/{eligible.length}
+                      <span data-health={health} className={cn("size-1.5 rounded-full", healthColor)} />
+                      <ChevronDown className="size-3" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent side="top" align="start" sideOffset={6} className="min-w-60">
+                      {eligible.length === 0 && <p className="max-w-56 px-2 py-1 text-ui">{t("play.noServers")}</p>}
+                      {eligible.map((server) => (
                         <DropdownMenuCheckboxItem
                           key={server.id}
-                          checked={server.enabled}
+                          className="text-ui"
+                          checked={!skipped.includes(server.id)}
                           onSelect={(event) => event.preventDefault()}
-                          onCheckedChange={() => void mcp.handleToggleServerEnabled(server.id)}
+                          onCheckedChange={(checked) => chooseServers(checked ? skipped.filter((id) => id !== server.id) : [...skipped, server.id])}
                         >
-                          <span className={cn("mr-2 size-2 rounded-full", statusColor(server))} />
-                          {server.name}
+                          <span className={cn("mr-2 size-2 rounded-full", STATUS_DOT[serverStatus(server, mcp.retestingServerIds.includes(server.id))])} />
+                          <span className="min-w-0 flex-1 truncate">{server.name}</span>
+                          <span className="ml-3 text-meta text-muted-foreground">
+                            {server.tools.filter((tool) => isToolEnabled(policies[policyKey(server.id, tool.name)])).length} {t("play.tools")}
+                          </span>
                         </DropdownMenuCheckboxItem>
                       ))}
+                      {eligible.length > 1 && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-ui" onSelect={(event) => { event.preventDefault(); chooseServers([]); }}>
+                            {t("play.selectAll")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem className="text-ui" onSelect={(event) => { event.preventDefault(); chooseServers(eligible.map((server) => server.id)); }}>
+                            {t("play.selectNone")}
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem className="text-ui" onSelect={() => setPanel("mcp")}>
+                        {t("mcp.manage")}
+                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                   <span className="flex-1" />
@@ -277,39 +378,47 @@ export function PlaygroundShell() {
                 </>
               }
               toolbar={
-                <button type="button" className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground" title={t("play.mcp")} aria-label={`${t("play.mcp")}: ${toolCount}`} onClick={() => setPanel("mcp")}>
+                <button type="button" className="inline-flex h-8 items-center gap-1 rounded-full px-2 text-ui text-muted-foreground hover:bg-muted hover:text-foreground" title={t("play.mcp")} aria-label={`${t("play.mcp")}: ${toolCount}`} onClick={() => setPanel("mcp")}>
                   <Wrench className="size-4" />
                   {toolCount}
                 </button>
               }
             />
           </main>
+          </div>
 
           {inspecting && (
-            <aside className="app-scroll w-96 shrink-0 overflow-y-auto border-l border-border bg-card p-3">
+            <aside className="app-scroll w-96 max-w-full min-w-0 shrink-0 overflow-y-auto border-l border-border bg-card p-3 max-lg:w-72 max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-10 max-md:shadow-xl">
               <PanelHeader title={t("play.inspect")} onClose={() => setInspecting(false)} />
-              <Inspector />
+              <Inspector servers={mcp.mcpServers} />
             </aside>
           )}
+          </div>
+          </div>
+          </div>
         </div>
       </ToolContext.Provider>
     </AssistantRuntimeProvider>
   );
 }
 
+/** Lets the attachment adapter know how many files the message box already holds. */
+function AttachmentCount({ countRef }: { countRef: RefObject<number> }) {
+  const length = useAuiState((state) => state.composer.attachments.length);
+  useEffect(() => {
+    countRef.current = length;
+  }, [countRef, length]);
+  return null;
+}
+
 function PanelHeader({ title, onClose }: { title: string; onClose: () => void }) {
   const { t } = useAppPreferences();
   return (
     <div className="mb-3 flex items-center justify-between">
-      <h2 className="text-sm font-semibold">{title}</h2>
+      <h2 className="text-panel font-semibold">{title}</h2>
       <button type="button" aria-label={t("play.close")} onClick={onClose} className="rounded-md p-1 text-muted-foreground hover:bg-muted">
         <X className="size-4" />
       </button>
     </div>
   );
-}
-
-function modelName(config: LLMConfig) {
-  if (config.provider === "azure") return config.deployment;
-  return config.provider === "bedrock" ? config.modelId : config.model;
 }

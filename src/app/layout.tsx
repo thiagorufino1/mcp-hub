@@ -1,15 +1,16 @@
 import type { Metadata } from "next";
-import { Manrope } from "next/font/google";
+import { Geist, Geist_Mono } from "next/font/google";
 
 import { ChatErrorBoundary } from "@/components/chat-error-boundary";
 import { AppProviders } from "@/components/providers/app-providers";
 
 import "./globals.css";
 
-const chatFont = Manrope({ subsets: ["latin"], variable: "--font-chat" });
+const sans = Geist({ subsets: ["latin"], variable: "--font-geist-sans" });
+const mono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 
 export const metadata: Metadata = {
-  title: "MCP Hub",
+  title: "MCP Playground",
   description: "Local web UI for testing MCP servers and LLMs.",
   icons: {
     icon: "/icon.svg",
@@ -24,8 +25,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html data-scroll-behavior="smooth" lang="pt-BR" suppressHydrationWarning>
-      <body className={chatFont.variable}>
+    <html data-scroll-behavior="smooth" lang="en" suppressHydrationWarning>
+      <body className={`${sans.variable} ${mono.variable}`}>
         <AppProviders>
           <ChatErrorBoundary>{children}</ChatErrorBoundary>
         </AppProviders>
