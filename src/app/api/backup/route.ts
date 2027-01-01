@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { MAX_BACKUP_SIZE } from "@/lib/backup-limit";
 import { fail, readRequest } from "@/lib/api-route";
 import { createBackup, previewBackup, restoreBackup } from "@/lib/backup";
 import { closeChatSession } from "@/lib/mcp-client";
@@ -7,7 +8,7 @@ import { closeSession } from "@/lib/mcp-inspector";
 
 const password = z.string().min(8).max(200).optional();
 // A tool's whole schema is in the file, so a large set of rules makes a large file.
-const content = z.string().max(20_000_000);
+const content = z.string().max(MAX_BACKUP_SIZE);
 const Body = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("export"),

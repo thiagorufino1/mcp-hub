@@ -8,6 +8,7 @@ import type { SystemPrompt } from "@/components/chat/system-prompt-section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { MAX_BACKUP_SIZE } from "@/lib/backup-limit";
 import { apiPost } from "@/lib/api-client";
 import type { BackupPreview } from "@/lib/backup";
 import { translate, type TranslationKey } from "@/lib/i18n";
@@ -88,7 +89,7 @@ export function BackupPanel({ prompts, activePromptId, onPrompts, onRestored }: 
     if (!file) return;
     void run(async () => {
       setPreview(null);
-      if (file.size > 2_000_000) throw new Error("backup.invalid");
+      if (file.size > MAX_BACKUP_SIZE) throw new Error("backup.invalid");
       const text = await file.text();
       setPreview(await apiPost<BackupPreview>("/api/backup", { action: "preview", content: text }));
       setContent(text);

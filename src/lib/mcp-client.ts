@@ -417,6 +417,8 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   source: McpLogSource,
   signal?: AbortSignal,
+  /** Runs again right before the call: permission can change while the connection opens. */
+  stillPermitted: () => void = () => assertToolEnabled(server, toolName),
 ) {
   assertToolEnabled(server, toolName);
 
@@ -425,6 +427,7 @@ export async function executeMcpTool(
     server,
     async (resolved) => {
       const { client } = await chatConnection(resolved, source);
+      stillPermitted();
       sent = true;
       try {
         return await client.callTool({ name: toolName, arguments: args }, undefined, { signal });

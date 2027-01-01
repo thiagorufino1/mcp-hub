@@ -176,11 +176,15 @@ function buildTools(servers: McpServerConfig[], always: Set<string>) {
           const startedAt = Date.now();
           const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
           try {
-            const current = stillRunnable(server.id, definition.name, binding, decision === "allow");
-            if (!current) throw new Error("The server or the permission changed during this reply, so it did not run. Ask again.");
+            const runnable = () => {
+              const found = stillRunnable(server.id, definition.name, binding, decision === "allow");
+              if (!found) throw new Error("The server or the permission changed during this reply, so it did not run. Ask again.");
+              return found;
+            };
+            const current = runnable();
             // Only here: the approval was verified and the tool is still there, on and the same. A refused one saves nothing.
             if (always.has(toolCallId)) setToolPolicy(server.id, definition.name, { policy: "allow", fingerprint: toolFingerprint(definition) });
-            const result = await executeMcpTool(current, definition.name, args, "chat", abortSignal);
+            const result = await executeMcpTool(current, definition.name, args, "chat", abortSignal, runnable);
             return {
               text: truncate(extractToolResultText(result), 100_000),
               forModel: buildToolConversationContent(result),

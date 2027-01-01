@@ -28,6 +28,8 @@ Major release: MCP Hub becomes MCP Playground, with a new interface, an MCP Insp
 - The chat keeps one MCP session per server, so servers that hold state between calls keep it
 - Long conversations leave out the oldest turns instead of failing
 - The sign-in window opens on the click, so the browser does not block it
+- A tool turned off while its server is connecting no longer runs
+- Large backups can be imported: the screen accepts the same size as the server
 - Publishing: actions pinned by commit, dependency audit, tag must be on main; the smoke test runs the installed package
 
 ### Security
