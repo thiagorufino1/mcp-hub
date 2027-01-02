@@ -5,7 +5,6 @@
 # MCP Playground
 
 [![npm version](https://img.shields.io/npm/v/@thiagorufino/mcp-playground?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-playground)
-[![npm downloads](https://img.shields.io/npm/d18m/@thiagorufino/mcp-playground?color=blue)](https://www.npmjs.com/package/@thiagorufino/mcp-playground)
 [![CI](https://github.com/thiagorufino1/mcp-playground/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/thiagorufino1/mcp-playground/actions/workflows/ci.yml)
 [![Node.js](https://img.shields.io/badge/node-%E2%89%A5%2024.15-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](./LICENSE)
